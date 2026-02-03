@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hexgrid Configurator</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="controls bg-dark border-bottom border-secondary">
+        <div class="container-fluid py-2">
+            <div class="row g-2 align-items-center">
+                <div class="col-auto">
+                    <label for="width" class="form-label mb-0 text-light">Width (hexes):</label>
+                    <input type="number" class="form-control form-control-sm" id="width" min="1" value="15" step="1" style="width: 80px;">
+                </div>
+                <div class="col-auto">
+                    <label for="height" class="form-label mb-0 text-light">Height (hexes):</label>
+                    <input type="number" class="form-control form-control-sm" id="height" min="1" value="10" step="1" style="width: 80px;">
+                </div>
+                <div class="col-auto">
+                    <label for="hexSize" class="form-label mb-0 text-light">Hex Size:</label>
+                    <div class="d-flex align-items-center gap-2">
+                        <input type="range" class="form-range" id="hexSize" min="20" max="100" value="50" step="5" style="width: 150px;">
+                        <span id="hexSizeValue" class="text-light small">50px</span>
+                    </div>
+                </div>
+                <div class="col-auto">
+                    <label for="aspectRatio" class="form-label mb-0 text-light">Aspect Ratio:</label>
+                    <input type="number" class="form-control form-control-sm" id="aspectRatio" min="0.5" max="2" value="1.1547" step="0.001" style="width: 100px;">
+                </div>
+                <div class="col-auto">
+                    <label for="horizontalSpacing" class="form-label mb-0 text-light">H-Spacing:</label>
+                    <input type="number" class="form-control form-control-sm" id="horizontalSpacing" min="0.5" max="1.5" value="0.75" step="0.001" style="width: 100px;">
+                </div>
+                <div class="col-auto">
+                    <label for="verticalSpacing" class="form-label mb-0 text-light">V-Spacing:</label>
+                    <input type="number" class="form-control form-control-sm" id="verticalSpacing" min="0.5" max="1.5" value="0.971" step="0.001" style="width: 100px;">
+                </div>
+                <div class="col-auto">
+                    <label for="oddColumnOffset" class="form-label mb-0 text-light">Offset:</label>
+                    <input type="number" class="form-control form-control-sm" id="oddColumnOffset" min="0" max="1" value="0.48" step="0.001" style="width: 100px;">
+                </div>
+                <div class="col-auto">
+                    <div class="form-check mt-3">
+                        <input class="form-check-input" type="checkbox" id="offsetRelativeToSpacing">
+                        <label class="form-check-label text-light small" for="offsetRelativeToSpacing">
+                            Offset relative to spacing
+                        </label>
+                    </div>
+                </div>
+                <div class="col-auto ms-auto">
+                    <button id="resetView" class="btn btn-sm btn-outline-light">Reset View</button>
+                    <button id="copyValues" class="btn btn-sm btn-outline-light">Copy Values</button>
+                </div>
+            </div>
+            <div class="row mt-2">
+                <div class="col-12">
+                    <small class="text-muted">
+                        <strong>Calculated:</strong> 
+                        Width: <span id="calcWidth">-</span>px | 
+                        Height: <span id="calcHeight">-</span>px | 
+                        H-Spacing: <span id="calcHSpacing">-</span>px | 
+                        V-Spacing: <span id="calcVSpacing">-</span>px | 
+                        Offset: <span id="calcOffset">-</span>px
+                    </small>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+        <div class="main-container">
+        <div class="toolbar">
+            <ul class="nav nav-tabs bg-dark border-bottom border-secondary" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="tab-generate-btn" data-bs-toggle="tab" data-bs-target="#tab-generate" type="button" role="tab">Generate</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-resources-btn" data-bs-toggle="tab" data-bs-target="#tab-resources" type="button" role="tab">Resources</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-populate-btn" data-bs-toggle="tab" data-bs-target="#tab-populate" type="button" role="tab">Populate</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-data-btn" data-bs-toggle="tab" data-bs-target="#tab-data" type="button" role="tab">Data</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-simulation-btn" data-bs-toggle="tab" data-bs-target="#tab-simulation" type="button" role="tab">Simulation</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tab-settings-btn" data-bs-toggle="tab" data-bs-target="#tab-settings" type="button" role="tab">Settings</button>
+                </li>
+            </ul>
+            
+            <div class="tab-content" id="toolbarTabContent">
+                <div class="tab-pane fade show active" id="tab-generate" role="tabpanel">
+                    <div class="p-3">
+                        <div class="mb-3">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="showLabels" checked>
+                                <label class="form-check-label text-light" for="showLabels">Show Labels</label>
+                            </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" id="showResourceIcons" checked>
+                                <label class="form-check-label text-light" for="showResourceIcons">Show Resource Icons</label>
+                            </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" id="showSettlementIcons" checked>
+                                <label class="form-check-label text-light" for="showSettlementIcons">Show Settlement Icons</label>
+                            </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" id="showValueOverlay">
+                                <label class="form-check-label text-light" for="showValueOverlay">Show Value Overlay</label>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Terrain Generation</h6>
+                            <div class="mb-2">
+                                <label for="noiseScale" class="form-label text-light small mb-1">Noise Scale</label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <input type="range" class="form-range" id="noiseScale" min="0.01" max="0.5" value="0.1" step="0.01">
+                                    <span id="noiseScaleValue" class="text-light small">0.1</span>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label for="noiseIntensity" class="form-label text-light small mb-1">Noise Intensity</label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <input type="range" class="form-range" id="noiseIntensity" min="0.1" max="3.0" value="1.0" step="0.1">
+                                    <span id="noiseIntensityValue" class="text-light small">1.0</span>
+                                </div>
+                                <small class="text-muted">Amplitude multiplier for noise variation</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="noiseSeed" class="form-label text-light small mb-1">Noise Seed</label>
+                                <div class="d-flex gap-2">
+                                    <input type="number" class="form-control form-control-sm" id="noiseSeed" min="0" max="1000000" value="0" step="1">
+                                    <button id="randomSeed" class="btn btn-sm btn-outline-light">Random</button>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label for="noiseOffsetX" class="form-label text-light small mb-1">Noise Offset X</label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <input type="range" class="form-range" id="noiseOffsetX" min="-100" max="100" value="0" step="0.01">
+                                    <span id="noiseOffsetXValue" class="text-light small">0.0</span>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <label for="noiseOffsetY" class="form-label text-light small mb-1">Noise Offset Y</label>
+                                <div class="d-flex align-items-center gap-2">
+                                    <input type="range" class="form-range" id="noiseOffsetY" min="-100" max="100" value="0" step="0.01">
+                                    <span id="noiseOffsetYValue" class="text-light small">0.0</span>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                <button id="resetNoiseOffset" class="btn btn-sm btn-outline-light w-100">Reset Offset</button>
+                            </div>
+                            <div class="d-grid gap-2">
+                                <button id="generateTerrain" class="btn btn-primary btn-sm">Generate Terrain</button>
+                                <button id="clearTerrain" class="btn btn-secondary btn-sm">Clear Terrain</button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Place Features</h6>
+                            <div class="d-grid gap-2">
+                                <button id="placeForest" class="btn btn-outline-light btn-sm">
+                                    <span class="placement-icon">🌲</span> Place Forest
+                                </button>
+                                <button id="placeSwamp" class="btn btn-outline-light btn-sm">
+                                    <span class="placement-icon">🌿</span> Place Swamp
+                                </button>
+                                <button id="cancelPlacement" class="btn btn-sm btn-secondary" style="display: none;">Cancel</button>
+                                <button id="undoPlacement" class="btn btn-sm btn-warning" style="display: none;">Undo Last Placement</button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Terrain Limits</h6>
+                            <div class="mb-2">
+                                <label for="forestMaxElevation" class="form-label text-light small mb-1">Forest Max Elevation</label>
+                                <input type="number" class="form-control form-control-sm" id="forestMaxElevation" min="-1" max="1" value="0.3" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="swampMinElevation" class="form-label text-light small mb-1">Swamp Min Elevation</label>
+                                <input type="number" class="form-control form-control-sm" id="swampMinElevation" min="-1" max="1" value="-0.2" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="swampMaxElevation" class="form-label text-light small mb-1">Swamp Max Elevation</label>
+                                <input type="number" class="form-control form-control-sm" id="swampMaxElevation" min="-1" max="1" value="0.1" step="0.01">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Forest Growth Parameters</h6>
+                            <div class="mb-2">
+                                <label for="forestDecayRate" class="form-label text-light small mb-1">Decay Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="forestDecayRate" min="0" max="1" value="0.1" step="0.01">
+                                <small class="text-muted">How much growth strength decreases per step</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="forestMountainPenalty" class="form-label text-light small mb-1">Mountain Penalty</label>
+                                <input type="number" class="form-control form-control-sm" id="forestMountainPenalty" min="0" max="1" value="0.3" step="0.01">
+                                <small class="text-muted">Extra strength loss when crossing mountains</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="forestMinStrength" class="form-label text-light small mb-1">Min Strength</label>
+                                <input type="number" class="form-control form-control-sm" id="forestMinStrength" min="0" max="1" value="0.1" step="0.01">
+                                <small class="text-muted">Minimum strength to continue growing</small>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Swamp Growth Parameters</h6>
+                            <div class="mb-2">
+                                <label for="swampDecayRate" class="form-label text-light small mb-1">Decay Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="swampDecayRate" min="0" max="1" value="0.15" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="swampMountainPenalty" class="form-label text-light small mb-1">Mountain Penalty</label>
+                                <input type="number" class="form-control form-control-sm" id="swampMountainPenalty" min="0" max="1" value="0.4" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="swampMinStrength" class="form-label text-light small mb-1">Min Strength</label>
+                                <input type="number" class="form-control form-control-sm" id="swampMinStrength" min="0" max="1" value="0.1" step="0.01">
+                                <small class="text-muted">Minimum strength to continue growing</small>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Terrain Rules</h6>
+                            <div class="terrain-ramp-container mb-2">
+                                <div class="terrain-ramp" id="terrainRamp">
+                                    <div class="ramp-scale">
+                                        <span class="ramp-label">-1</span>
+                                        <span class="ramp-label">0</span>
+                                        <span class="ramp-label">1</span>
+                                    </div>
+                                    <div class="ramp-gradient" id="rampGradient"></div>
+                                    <div class="ramp-handles" id="rampHandles"></div>
+                                </div>
+                            </div>
+                            <div class="terrain-rules" id="terrainRules"></div>
+                            <div class="d-grid gap-2 mt-2">
+                                <button id="addTerrainRule" class="btn btn-sm btn-outline-light">Add Rule</button>
+                                <button id="copyRampValues" class="btn btn-sm btn-outline-info">Copy Ramp Values</button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Save & Load</h6>
+                            <div class="d-grid gap-2">
+                                <button id="exportData" class="btn btn-success btn-sm">Export Data</button>
+                                <button id="importData" class="btn btn-info btn-sm">Import Data</button>
+                                <input type="file" id="importFile" accept=".json" style="display: none;">
+                            </div>
+                            <div class="data-preview mt-2" id="dataPreview" style="display: none;">
+                                <label class="form-label text-light small">Data Preview (copy/paste):</label>
+                                <textarea id="dataTextarea" class="form-control font-monospace small" readonly rows="8" style="font-size: 11px;"></textarea>
+                                <button id="copyData" class="btn btn-sm btn-outline-light w-100 mt-2">Copy to Clipboard</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="tab-pane fade" id="tab-populate" role="tabpanel">
+                    <div class="p-3">
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Placement</h6>
+                            <div class="d-grid gap-2">
+                                <button id="placeSettler" class="btn btn-outline-light">
+                                    <span class="placement-icon">👤</span> Place Settler
+                                </button>
+                                <button id="placeTown" class="btn btn-outline-light">
+                                    <span class="placement-icon">🏘️</span> Place Town
+                                </button>
+                                <button id="placeLair" class="btn btn-outline-light">
+                                    <span class="placement-icon">👹</span> Place Lair
+                                </button>
+                                <button id="cancelPlacement" class="btn btn-sm btn-secondary" style="display: none;">Cancel</button>
+                                <button id="undoPlacement" class="btn btn-sm btn-warning" style="display: none;">Undo Last Placement</button>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Roads</h6>
+                            <div class="d-grid gap-2">
+                                <button id="generateRoads" class="btn btn-sm btn-outline-light">Generate Roads</button>
+                                <button id="clearRoads" class="btn btn-sm btn-outline-secondary">Clear Roads</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="tab-pane fade" id="tab-data" role="tabpanel">
+                    <div class="p-3">
+                        <div class="mb-2">
+                            <div class="json-editor-info">
+                                <span id="selectedHexCoordinate">No hex selected</span>
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <textarea id="jsonEditor" class="form-control font-monospace" placeholder="Select a hex to edit its data..." style="min-height: 400px; font-size: 12px;"></textarea>
+                        </div>
+                        <div class="d-grid gap-2">
+                            <button id="saveJsonData" class="btn btn-primary btn-sm">Save</button>
+                            <button id="deleteHexData" class="btn btn-danger btn-sm">Delete Data</button>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="tab-pane fade" id="tab-resources" role="tabpanel">
+                    <div class="p-3">
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Natural Resources</h6>
+                            <p class="text-muted small mb-3">Configure resource generation settings. Likelihood determines how often a resource appears in eligible hexes. Value represents the economic worth of the resource.</p>
+                            
+                            <div class="mb-3">
+                                <h6 class="text-light small mb-2">🐟 Fish</h6>
+                                <div class="mb-2">
+                                    <label for="resourceFishLikelihood" class="form-label text-light small mb-1">Likelihood (0-1)</label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <input type="range" class="form-range" id="resourceFishLikelihood" min="0" max="1" value="0.3" step="0.01">
+                                        <span id="resourceFishLikelihoodValue" class="text-light small">0.30</span>
+                                    </div>
+                                    <small class="text-muted">Chance of fish appearing in ocean hexes</small>
+                                </div>
+                                <div class="mb-2">
+                                    <label for="resourceFishValue" class="form-label text-light small mb-1">Value</label>
+                                    <input type="number" class="form-control form-control-sm" id="resourceFishValue" min="0" value="10" step="1">
+                                    <small class="text-muted">Economic value of fish</small>
+                                </div>
+                            </div>
+                            
+                            <div class="mb-3">
+                                <h6 class="text-light small mb-2">⛏️ Gold</h6>
+                                <div class="mb-2">
+                                    <label for="resourceGoldLikelihood" class="form-label text-light small mb-1">Likelihood (0-1)</label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <input type="range" class="form-range" id="resourceGoldLikelihood" min="0" max="1" value="0.25" step="0.01">
+                                        <span id="resourceGoldLikelihoodValue" class="text-light small">0.25</span>
+                                    </div>
+                                    <small class="text-muted">Chance of gold appearing in mountain hexes</small>
+                                </div>
+                                <div class="mb-2">
+                                    <label for="resourceGoldValue" class="form-label text-light small mb-1">Value</label>
+                                    <input type="number" class="form-control form-control-sm" id="resourceGoldValue" min="0" value="100" step="1">
+                                    <small class="text-muted">Economic value of gold</small>
+                                </div>
+                            </div>
+                            
+                            <div class="mb-3">
+                                <h6 class="text-light small mb-2">🪵 Timber</h6>
+                                <div class="mb-2">
+                                    <label for="resourceTimberLikelihood" class="form-label text-light small mb-1">Likelihood (0-1)</label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <input type="range" class="form-range" id="resourceTimberLikelihood" min="0" max="1" value="0.35" step="0.01">
+                                        <span id="resourceTimberLikelihoodValue" class="text-light small">0.35</span>
+                                    </div>
+                                    <small class="text-muted">Chance of timber appearing in forest or hill hexes</small>
+                                </div>
+                                <div class="mb-2">
+                                    <label for="resourceTimberValue" class="form-label text-light small mb-1">Value</label>
+                                    <input type="number" class="form-control form-control-sm" id="resourceTimberValue" min="0" value="15" step="1">
+                                    <small class="text-muted">Economic value of timber</small>
+                                </div>
+                            </div>
+                            
+                            <div class="mb-3">
+                                <h6 class="text-light small mb-2">⚫ Coal</h6>
+                                <div class="mb-2">
+                                    <label for="resourceCoalLikelihood" class="form-label text-light small mb-1">Likelihood (0-1)</label>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <input type="range" class="form-range" id="resourceCoalLikelihood" min="0" max="1" value="0.2" step="0.01">
+                                        <span id="resourceCoalLikelihoodValue" class="text-light small">0.20</span>
+                                    </div>
+                                    <small class="text-muted">Chance of coal appearing in hill hexes</small>
+                                </div>
+                                <div class="mb-2">
+                                    <label for="resourceCoalValue" class="form-label text-light small mb-1">Value</label>
+                                    <input type="number" class="form-control form-control-sm" id="resourceCoalValue" min="0" value="25" step="1">
+                                    <small class="text-muted">Economic value of coal</small>
+                                </div>
+                            </div>
+                            
+                            <div class="d-grid gap-2 mt-3">
+                                <button id="generateResources" class="btn btn-primary btn-sm">Generate Resources</button>
+                                <button id="clearResources" class="btn btn-outline-secondary btn-sm">Clear Resources</button>
+                            </div>
+                            
+                            <div class="mt-3">
+                                <small class="text-muted">
+                                    <strong>Resource Placement Rules:</strong><br>
+                                    • Fish: Ocean hexes (impacts wealth of adjacent land hexes)<br>
+                                    • Gold: Mountain hexes<br>
+                                    • Timber: Forest or Hill hexes<br>
+                                    • Coal: Hill hexes (only if timber not placed)<br>
+                                    <br>
+                                    <strong>Explorer Discovery:</strong> Explorers have a 5% chance to discover resources in unexplored hexes during their travels.
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="tab-pane fade" id="tab-simulation" role="tabpanel">
+                    <div class="p-3">
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Simulation Controls</h6>
+                            <p class="text-muted small mb-3">Settlements spawn agents that explore, gather resources, and establish routes. Watch as paths form organically!</p>
+                            
+                            <div class="mb-2">
+                                <label for="simIterations" class="form-label text-light small mb-1">Iterations</label>
+                                <input type="number" class="form-control form-control-sm" id="simIterations" min="1" max="10000" value="1000" step="100">
+                                <small class="text-muted">Maximum number of simulation ticks (0 = unlimited)</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="simAnimationSpeed" class="form-label text-light small mb-1">Animation Speed (ms)</label>
+                                <input type="number" class="form-control form-control-sm" id="simAnimationSpeed" min="10" max="1000" value="50" step="10">
+                                <small class="text-muted">Delay between simulation ticks</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="simDecayRate" class="form-label text-light small mb-1">Path Decay Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="simDecayRate" min="0" max="1" value="0.05" step="0.01">
+                                <small class="text-muted">How fast paths decay (higher = faster decay, encourages route formation)</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="roadCleanupFloor" class="form-label text-light small mb-1">Road Cleanup Floor</label>
+                                <input type="number" class="form-control form-control-sm" id="roadCleanupFloor" min="0" max="100" value="5" step="1">
+                                <small class="text-muted">Minimum traversability for roads to exist (roads below this are removed)</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="trailThreshold" class="form-label text-light small mb-1">Trail Threshold</label>
+                                <input type="number" class="form-control form-control-sm" id="trailThreshold" min="0" max="1000" value="8" step="1">
+                                <small class="text-muted">Agent traversability needed to create a trail</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="roadThreshold" class="form-label text-light small mb-1">Road Threshold</label>
+                                <input type="number" class="form-control form-control-sm" id="roadThreshold" min="0" max="1000" value="20" step="1">
+                                <small class="text-muted">Traversability needed to upgrade trail to road</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="highwayThreshold" class="form-label text-light small mb-1">Highway Threshold</label>
+                                <input type="number" class="form-control form-control-sm" id="highwayThreshold" min="0" max="1000" value="50" step="1">
+                                <small class="text-muted">Traversability needed to upgrade road to highway</small>
+                            </div>
+                            
+                            <div class="form-check mb-3">
+                                <input class="form-check-input" type="checkbox" id="showTraversabilityOverlay">
+                                <label class="form-check-label text-light" for="showTraversabilityOverlay">Show Traversability Overlay</label>
+                                <small class="text-muted d-block">Real-time visualization of paths being formed (black = unused, white = heavily traveled)</small>
+                            </div>
+                            
+                            <div class="d-grid gap-2 mt-3">
+                                <button id="startSimulation" class="btn btn-primary btn-sm">Start Simulation</button>
+                                <button id="pauseSimulation" class="btn btn-secondary btn-sm" disabled>Pause</button>
+                                <button id="stopSimulation" class="btn btn-danger btn-sm" disabled>Stop</button>
+                                <button id="clearSimulation" class="btn btn-outline-secondary btn-sm">Clear Traversable Data</button>
+                            </div>
+                            
+                            <div class="mt-3">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-light small">Tick:</span>
+                                    <span id="simProgress" class="text-light small">0</span>
+                                </div>
+                                <div class="progress" style="height: 20px;">
+                                    <div id="simProgressBar" class="progress-bar" role="progressbar" style="width: 0%">0%</div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Agent Counts</h6>
+                            <div class="table-responsive">
+                                <table class="table table-dark table-sm table-striped mb-0" id="agentCountsTable">
+                                    <thead>
+                                        <tr>
+                                            <th class="text-light small">Agent Type</th>
+                                            <th class="text-light small text-end">Count</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="agentCountsBody">
+                                        <!-- Populated by JavaScript -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Settlements & Lairs</h6>
+                            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                                <table class="table table-dark table-sm table-striped mb-0" id="settlementsTable">
+                                    <thead>
+                                        <tr>
+                                            <th class="text-light small">Hex</th>
+                                            <th class="text-light small">Type</th>
+                                            <th class="text-light small text-end">Wealth</th>
+                                            <th class="text-light small text-end">Population</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="settlementsBody">
+                                        <!-- Populated by JavaScript -->
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Settings Tab -->
+                <div class="tab-pane fade" id="tab-settings" role="tabpanel">
+                    <div class="p-3">
+                        <h6 class="text-light mb-3">Agent & Settlement Parameters</h6>
+                        
+                        <!-- Export/Import Settings -->
+                        <div class="mb-4">
+                            <div class="d-grid gap-2">
+                                <button id="exportSettings" class="btn btn-primary btn-sm">Export Settings</button>
+                                <button id="importSettings" class="btn btn-outline-secondary btn-sm">Import Settings</button>
+                                <input type="file" id="importSettingsFile" accept=".json" style="display: none;">
+                            </div>
+                        </div>
+                        
+                        <!-- Trader Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Trader Agent</h6>
+                            <div class="mb-2">
+                                <label for="traderPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="traderPathDeviation" min="0" max="1" value="0.1" step="0.01">
+                                <small class="text-muted">Willingness to deviate from optimal path (0-1)</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="traderReturnHomeChance" class="form-label text-light small mb-1">Return Home Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="traderReturnHomeChance" min="0" max="1" value="0.15" step="0.01">
+                                <small class="text-muted">Probability of returning home after trade (0-1)</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="traderTraversabilityIncrement" class="form-label text-light small mb-1">Traversability Increment</label>
+                                <input type="number" class="form-control form-control-sm" id="traderTraversabilityIncrement" min="0" max="10" value="3" step="0.1">
+                                <small class="text-muted">How much traversability increases per move</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Settler Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Settler Agent</h6>
+                            <div class="mb-2">
+                                <label for="settlerPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="settlerPathDeviation" min="0" max="1" value="0.15" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="settlerMaxMoves" class="form-label text-light small mb-1">Max Moves</label>
+                                <input type="number" class="form-control form-control-sm" id="settlerMaxMoves" min="1" max="100" value="20" step="1">
+                                <small class="text-muted">Maximum moves before forced settlement</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="settlerMinDistance" class="form-label text-light small mb-1">Min Distance from Settlements</label>
+                                <input type="number" class="form-control form-control-sm" id="settlerMinDistance" min="1" max="10" value="2" step="1">
+                                <small class="text-muted">Minimum hex distance from existing settlements</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="settlerSearchRadius" class="form-label text-light small mb-1">Search Radius</label>
+                                <input type="number" class="form-control form-control-sm" id="settlerSearchRadius" min="1" max="20" value="8" step="1">
+                                <small class="text-muted">Radius to search for settlement locations</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Gatherer Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Gatherer Agent</h6>
+                            <div class="mb-2">
+                                <label for="gathererPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="gathererPathDeviation" min="0" max="1" value="0.15" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="gathererMaxCarryCapacity" class="form-label text-light small mb-1">Max Carry Capacity</label>
+                                <input type="number" class="form-control form-control-sm" id="gathererMaxCarryCapacity" min="1" max="20" value="3" step="1">
+                            </div>
+                            <div class="mb-2">
+                                <label for="gathererTraversabilityIncrement" class="form-label text-light small mb-1">Traversability Increment</label>
+                                <input type="number" class="form-control form-control-sm" id="gathererTraversabilityIncrement" min="0" max="1" value="0.1" step="0.01">
+                            </div>
+                        </div>
+                        
+                        <!-- Explorer Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Explorer Agent</h6>
+                            <div class="mb-2">
+                                <label for="explorerPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="explorerPathDeviation" min="0" max="1" value="0.5" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="explorerRadius" class="form-label text-light small mb-1">Exploration Radius</label>
+                                <input type="number" class="form-control form-control-sm" id="explorerRadius" min="1" max="20" value="5" step="1">
+                            </div>
+                            <div class="mb-2">
+                                <label for="explorerResourceDiscoveryChance" class="form-label text-light small mb-1">Resource Discovery Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="explorerResourceDiscoveryChance" min="0" max="1" value="0.05" step="0.01">
+                                <small class="text-muted">Chance to discover a resource per hex (0-1)</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Merchant Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Merchant Agent</h6>
+                            <div class="mb-2">
+                                <label for="merchantPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="merchantPathDeviation" min="0" max="1" value="0.1" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="merchantInitialWealth" class="form-label text-light small mb-1">Initial Wealth</label>
+                                <input type="number" class="form-control form-control-sm" id="merchantInitialWealth" min="0" max="10000" value="500" step="10">
+                            </div>
+                        </div>
+                        
+                        <!-- Monster Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Monster Agent</h6>
+                            <div class="mb-2">
+                                <label for="monsterPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="monsterPathDeviation" min="0" max="1" value="0.1" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="monsterMaxMoves" class="form-label text-light small mb-1">Max Moves Before Destroy</label>
+                                <input type="number" class="form-control form-control-sm" id="monsterMaxMoves" min="1" max="100" value="20" step="1">
+                            </div>
+                        </div>
+                        
+                        <!-- Tax Collector Agent Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Tax Collector Agent</h6>
+                            <div class="mb-2">
+                                <label for="taxCollectorPathDeviation" class="form-label text-light small mb-1">Path Deviation</label>
+                                <input type="number" class="form-control form-control-sm" id="taxCollectorPathDeviation" min="0" max="1" value="0.2" step="0.01">
+                            </div>
+                            <div class="mb-2">
+                                <label for="taxCollectorTaxRate" class="form-label text-light small mb-1">Tax Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="taxCollectorTaxRate" min="0" max="1" value="0.1" step="0.01">
+                                <small class="text-muted">Percentage of wealth collected (0-1)</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Agent Spawn Rates -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Agent Spawn Rates</h6>
+                            <p class="text-muted small mb-2">Control how many agents spawn when settlements evolve</p>
+                            
+                            <div class="mb-2">
+                                <label for="traderSpawnRate" class="form-label text-light small mb-1">Trader Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="traderSpawnRate" min="0" max="10" value="1" step="1">
+                                <small class="text-muted">Number of traders spawned per town/city/keep</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="gathererSpawnRate" class="form-label text-light small mb-1">Gatherer Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="gathererSpawnRate" min="0" max="10" value="1" step="1">
+                                <small class="text-muted">Base number of gatherers spawned per settlement</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="explorerSpawnRate" class="form-label text-light small mb-1">Explorer Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="explorerSpawnRate" min="0" max="10" value="1" step="1">
+                                <small class="text-muted">Base number of explorers spawned per settlement</small>
+                            </div>
+                            
+                            <div class="mb-2">
+                                <label for="merchantSpawnRate" class="form-label text-light small mb-1">Merchant Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="merchantSpawnRate" min="0" max="10" value="1" step="1">
+                                <small class="text-muted">Number of merchants spawned per city/keep</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Settlement Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Settlement Settings</h6>
+                            <div class="mb-2">
+                                <label for="citySettlerSpawnChance" class="form-label text-light small mb-1">City Settler Spawn Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="citySettlerSpawnChance" min="0" max="1" value="0.15" step="0.01">
+                                <small class="text-muted">Chance per interval for cities to spawn settlers</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="keepSettlerSpawnChance" class="form-label text-light small mb-1">Keep Settler Spawn Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="keepSettlerSpawnChance" min="0" max="1" value="0.3" step="0.01">
+                                <small class="text-muted">Chance per interval for keeps to spawn settlers</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="settlerSpawnInterval" class="form-label text-light small mb-1">Settler Spawn Interval</label>
+                                <input type="number" class="form-control form-control-sm" id="settlerSpawnInterval" min="1" max="1000" value="50" step="1">
+                                <small class="text-muted">Ticks between settler spawn checks</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Ruin Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Ruin Settings</h6>
+                            <div class="mb-2">
+                                <label for="ruinToLairChance" class="form-label text-light small mb-1">Ruin to Lair Conversion Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="ruinToLairChance" min="0" max="1" value="0.03" step="0.001">
+                                <small class="text-muted">Chance per tick for a ruin to become a lair (0-1)</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="ruinSpawnLairChance" class="form-label text-light small mb-1">Ruin Spawn Lair Chance</label>
+                                <input type="number" class="form-control form-control-sm" id="ruinSpawnLairChance" min="0" max="1" value="0.005" step="0.001">
+                                <small class="text-muted">Chance per tick for a ruin to spawn a new lair (0-1)</small>
+                            </div>
+                        </div>
+                        
+                        <!-- Lair Settings -->
+                        <div class="mb-3">
+                            <h6 class="text-light mb-2">Lair Settings</h6>
+                            <div class="mb-2">
+                                <label for="lairBaseSpawnRate" class="form-label text-light small mb-1">Base Monster Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="lairBaseSpawnRate" min="0" max="1" value="0.05" step="0.001">
+                                <small class="text-muted">Base chance per tick for a lair to spawn a monster (0-1)</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="lairDangerBonus" class="form-label text-light small mb-1">Danger Bonus Per Point</label>
+                                <input type="number" class="form-control form-control-sm" id="lairDangerBonus" min="0" max="0.01" value="0.001" step="0.0001">
+                                <small class="text-muted">Additional spawn rate per danger point (0-1)</small>
+                            </div>
+                            <div class="mb-2">
+                                <label for="lairMaxSpawnRate" class="form-label text-light small mb-1">Max Monster Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="lairMaxSpawnRate" min="0" max="1" value="0.20" step="0.01">
+                                <small class="text-muted">Maximum spawn rate cap (0-1)</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="viewport-container">
+            <div class="hexgrid-container" id="hexgridContainer">
+                <div class="hexgrid" id="hexgrid"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="simplex-noise.js"></script>
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
