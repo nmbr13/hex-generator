@@ -3282,6 +3282,8 @@ class SimulationManager {
         // Update roads based on traversability distribution periodically (every 20 ticks)
         if (this.tick % 20 === 0) {
             this.hexgrid.updateRoadsByPercentile();
+            // Also update road tiers based on traversability (roads persist but are hidden until trail threshold)
+            this.hexgrid.updateRoadTiersWithoutDeletion();
         }
         
         // Create curving paths between towns and high traversability hexes every 10 iterations
@@ -3382,6 +3384,9 @@ class SimulationManager {
         
         // Update settlements table
         this.updateSettlementsTable();
+        
+        // Update traversability histogram
+        this.updateTraversabilityHistogram();
     }
     
     updateAgentCountsTable() {
@@ -3497,6 +3502,89 @@ class SimulationManager {
         } else {
             tbody.innerHTML = '<tr><td colspan="4" class="text-muted small text-center">No settlements or lairs</td></tr>';
         }
+    }
+    
+    updateTraversabilityHistogram() {
+        const histogramContainer = document.getElementById('traversabilityHistogram');
+        if (!histogramContainer) return;
+        
+        // Collect all traversability values (agent-improved only)
+        const traversabilityValues = [];
+        this.hexgrid.traversableValues.forEach((value, key) => {
+            const agentTraversability = this.hexgrid.getAgentTraversability(key);
+            if (agentTraversability > 0) {
+                traversabilityValues.push(agentTraversability);
+            }
+        });
+        
+        if (traversabilityValues.length === 0) {
+            histogramContainer.innerHTML = '<p class="text-muted small text-center mb-0">No traversability data yet</p>';
+            return;
+        }
+        
+        // Find min and max for bucket calculation
+        const min = Math.min(...traversabilityValues);
+        const max = Math.max(...traversabilityValues);
+        
+        // Create buckets in 5-point increments
+        const bucketSize = 5;
+        const numBuckets = Math.ceil((max - min) / bucketSize) || 1;
+        const buckets = new Array(numBuckets).fill(0);
+        const bucketLabels = [];
+        
+        // Initialize bucket labels
+        for (let i = 0; i < numBuckets; i++) {
+            const bucketMin = min + (i * bucketSize);
+            const bucketMax = bucketMin + bucketSize;
+            bucketLabels.push(`${bucketMin.toFixed(0)}-${bucketMax.toFixed(0)}`);
+        }
+        
+        // Count values in each bucket
+        traversabilityValues.forEach(value => {
+            const bucketIndex = Math.min(
+                Math.floor((value - min) / bucketSize),
+                numBuckets - 1
+            );
+            buckets[bucketIndex]++;
+        });
+        
+        // Find max count for scaling
+        const maxCount = Math.max(...buckets, 1);
+        
+        // Create histogram HTML
+        let histogramHTML = '<div class="histogram-bars">';
+        
+        buckets.forEach((count, index) => {
+            const percentage = (count / maxCount) * 100;
+            const barHeight = Math.max(2, percentage); // Minimum 2px height for visibility
+            
+            histogramHTML += `
+                <div class="histogram-bar-container">
+                    <div class="histogram-bar" style="height: ${barHeight}%" title="${count} hexes in range ${bucketLabels[index]}">
+                        <span class="histogram-count">${count}</span>
+                    </div>
+                    <div class="histogram-label">${bucketLabels[index]}</div>
+                </div>
+            `;
+        });
+        
+        histogramHTML += '</div>';
+        
+        // Add summary stats
+        const totalHexes = traversabilityValues.length;
+        const avg = traversabilityValues.reduce((a, b) => a + b, 0) / totalHexes;
+        histogramHTML += `
+            <div class="histogram-stats mt-2">
+                <small class="text-muted">
+                    Total: ${totalHexes} hexes | 
+                    Min: ${min.toFixed(1)} | 
+                    Max: ${max.toFixed(1)} | 
+                    Avg: ${avg.toFixed(1)}
+                </small>
+            </div>
+        `;
+        
+        histogramContainer.innerHTML = histogramHTML;
     }
     
     updateAgentVisuals() {
@@ -9248,18 +9336,20 @@ export class HexgridConfigurator {
             existingRoads.remove();
         }
         
-        // Count roads
+        // Count visible roads (only those with tier trail or above)
         let roadCount = 0;
         this.hexData.forEach((data, key) => {
-            if (data.road && typeof data.road === 'object') {
+            if (data.road && typeof data.road === 'object' && data.road.tier) {
+                // Only count roads with a tier (trail, road, highway, or curving-path)
+                // Roads with tier = null are hidden
                 roadCount++;
             }
         });
         
-        console.log('updateRoadVisuals called, roads found:', roadCount);
+        console.log('updateRoadVisuals called, visible roads found:', roadCount);
         
         if (roadCount === 0) {
-            console.log('No roads to draw');
+            console.log('No visible roads to draw');
             return;
         }
         
@@ -9317,7 +9407,9 @@ export class HexgridConfigurator {
         let roadsDrawn = 0;
         
         this.hexData.forEach((data, key) => {
-            if (data.road && typeof data.road === 'object') {
+            if (data.road && typeof data.road === 'object' && data.road.tier) {
+                // Only render roads that have a tier (trail, road, highway, or curving-path)
+                // Roads with tier = null are hidden
                 const [col, row] = key.split(',').map(Number);
                 const neighbors = this.getNeighbors(col, row);
                 
@@ -9325,8 +9417,8 @@ export class HexgridConfigurator {
                     const neighborKey = `${neighbor.col},${neighbor.row}`;
                     const neighborData = this.hexData.get(neighborKey);
                     
-                    // Check if neighbor has a road
-                    if (neighborData && neighborData.road && typeof neighborData.road === 'object') {
+                    // Check if neighbor has a road with a visible tier
+                    if (neighborData && neighborData.road && typeof neighborData.road === 'object' && neighborData.road.tier) {
                         // Create unique key for this road segment (avoid drawing twice)
                         const roadKey = [key, neighborKey].sort().join('-');
                         if (!drawnRoads.has(roadKey)) {
@@ -9334,8 +9426,8 @@ export class HexgridConfigurator {
                             
                             // Get tier (use the higher tier if different)
                             // Curving paths have special styling
-                            const tier1 = data.road.tier || 'trail';
-                            const tier2 = neighborData.road.tier || 'trail';
+                            const tier1 = data.road.tier;
+                            const tier2 = neighborData.road.tier;
                             
                             // If either is a curving path, use that (they're rendered differently)
                             if (tier1 === 'curving-path' || tier2 === 'curving-path') {
@@ -10375,14 +10467,14 @@ export class HexgridConfigurator {
         const [col, row] = key.split(',').map(Number);
         
         if (!hexData.road) {
-            // Initialize new road as trail
+            // Initialize new road - start without a tier (hidden until it reaches trail threshold)
             hexData.road = {
-                tier: 'trail',
+                tier: null, // No tier yet - road is hidden
                 lastUsed: currentTick || this.eventLogger.currentTick || 0,
                 traversability: this.getTraversabilityValue(key, col, row)
             };
         } else {
-            // Update existing road
+            // Update existing road - never delete it, just update properties
             hexData.road.lastUsed = currentTick || this.eventLogger.currentTick || 0;
             hexData.road.traversability = this.getTraversabilityValue(key, col, row);
         }
@@ -10457,15 +10549,10 @@ export class HexgridConfigurator {
             }
         });
         
-        // Clear all existing roads (except curving paths)
-        this.hexData.forEach((data, key) => {
-            if (data.road && typeof data.road === 'object' && data.road.tier !== 'curving-path') {
-                delete data.road;
-                if (Object.keys(data).length === 0) {
-                    this.hexData.delete(key);
-                }
-            }
-        });
+        // Don't clear existing roads - just update their tiers based on traversability
+        // Roads will be hidden/shown based on tier, but never deleted
+        // First, update tiers for all existing roads
+        this.updateRoadTiersWithoutDeletion();
         
         const currentTick = this.eventLogger.currentTick || 0;
         
@@ -10522,6 +10609,41 @@ export class HexgridConfigurator {
         
         // Update road visuals
         this.updateRoadVisuals();
+    }
+    
+    updateRoadTiersWithoutDeletion() {
+        // Update road tiers based on traversability, but never delete roads
+        // Roads below trail threshold are hidden (tier = null) but persist
+        const trailThreshold = this.trailThreshold || 8;
+        const roadThreshold = this.roadThreshold || 20;
+        const highwayThreshold = this.highwayThreshold || 50;
+        
+        this.hexData.forEach((data, key) => {
+            if (data.road && typeof data.road === 'object' && data.road.tier !== 'curving-path') {
+                // Get agent-improved traversability
+                const agentTraversability = this.getAgentTraversability(key);
+                
+                // Update tier based on traversability, but never delete the road
+                let newTier = null;
+                if (agentTraversability >= highwayThreshold) {
+                    newTier = 'highway';
+                } else if (agentTraversability >= roadThreshold) {
+                    newTier = 'road';
+                } else if (agentTraversability >= trailThreshold) {
+                    newTier = 'trail';
+                } else {
+                    // Below trail threshold - hide the road (tier = null) but keep it
+                    newTier = null;
+                }
+                
+                // Update tier if changed
+                if (newTier !== data.road.tier) {
+                    data.road.tier = newTier;
+                    const [col, row] = key.split(',').map(Number);
+                    data.road.traversability = this.getTraversabilityValue(key, col, row);
+                }
+            }
+        });
     }
     
     createRoadPath(fromKey, toKey, tier, currentTick) {

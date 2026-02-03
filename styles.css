@@ -584,6 +584,80 @@ body {
     background: #3a4a3a !important; /* Dark grey-green (distinct from mountains grey) */
 }
 
+/* Traversability Histogram */
+.traversability-histogram {
+    background: #1a1a1a;
+    border: 1px solid #444;
+    border-radius: 4px;
+    padding: 10px;
+    min-height: 200px;
+}
+
+.histogram-bars {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-around;
+    height: 150px;
+    gap: 2px;
+    margin-bottom: 10px;
+}
+
+.histogram-bar-container {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+    min-width: 30px;
+}
+
+.histogram-bar {
+    width: 100%;
+    background: linear-gradient(to top, #4a90e2, #6bb3ff);
+    border: 1px solid #2a5a8a;
+    border-radius: 2px 2px 0 0;
+    position: relative;
+    transition: all 0.2s ease;
+    min-height: 2px;
+}
+
+.histogram-bar:hover {
+    background: linear-gradient(to top, #5aa0f2, #7bc3ff);
+    border-color: #3a6a9a;
+}
+
+.histogram-count {
+    position: absolute;
+    top: -18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    color: #fff;
+    white-space: nowrap;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.histogram-bar-container:hover .histogram-count {
+    opacity: 1;
+}
+
+.histogram-label {
+    font-size: 9px;
+    color: #aaa;
+    margin-top: 4px;
+    text-align: center;
+    writing-mode: horizontal-tb;
+    transform: rotate(0deg);
+}
+
+.histogram-stats {
+    text-align: center;
+    padding-top: 8px;
+    border-top: 1px solid #333;
+}
+
 /* Layer 5: Terrain (lowest) - hex background z-index for stacking context */
 /* Note: z-index on hex elements affects stacking of entire hex, not just background */
 .hex.has-town {
