@@ -489,6 +489,12 @@ body {
     display: block !important; /* Ensure icons are displayed */
 }
 
+.hex.town-ruin-war::after {
+    content: '⚔️'; /* Crossed swords for war ruins */
+    font-size: 20px;
+    opacity: 0.7;
+}
+
 .hex.has-lair::after {
     content: '👹'; /* Ogre/monster icon for lairs */
     position: absolute;
@@ -747,6 +753,12 @@ body {
 
 .hex.has-traversable.has-town.town-ruin::after {
     content: '🗿';
+    font-size: 20px;
+    opacity: 0.7;
+}
+
+.hex.has-traversable.has-town.town-ruin-war::after {
+    content: '⚔️'; /* Crossed swords for war ruins */
     font-size: 20px;
     opacity: 0.7;
 }

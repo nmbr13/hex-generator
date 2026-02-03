@@ -2712,7 +2712,7 @@ class PopulationSystem {
     }
     
     // Convert settlement to ruins
-    convertToRuin(townKey, townData) {
+    convertToRuin(townKey, townData, fromWar = false) {
         const hexData = this.hexgrid.hexData.get(townKey);
         if (!hexData || !hexData.town) {
             return;
@@ -2738,7 +2738,8 @@ class PopulationSystem {
             formerPopulation: hexData.town.population,
             wealth: preservedWealth,
             founded: hexData.town.founded,
-            ruined: this.hexgrid.eventLogger.currentTick
+            ruined: this.hexgrid.eventLogger.currentTick,
+            fromWar: fromWar
         };
         
         // Mark town as ruin - minimize town object, move details to ruin
@@ -3092,7 +3093,7 @@ class PopulationSystem {
             // Apply consequences to loser - convert to ruin
             const loserPopData = this.towns.get(loserKey);
             if (loserPopData) {
-                this.convertToRuin(loserKey, loserPopData);
+                this.convertToRuin(loserKey, loserPopData, true); // true = from war
             }
             
             // Update visuals for both cities
@@ -8066,6 +8067,7 @@ export class HexgridConfigurator {
                     const ruinData = hexData.ruin || {};
                     const preservedWealth = ruinData.wealth || 0;
                     const formerName = ruinData.formerName || town.name || 'Town';
+                    const fromWar = ruinData.fromWar || false;
                     hex.title = `Ruins\nFormerly: ${formerName}\nPreserved Wealth: ${this.formatNumber(preservedWealth)}`;
                     
                     // ALWAYS remove tickers for ruins - ensure they're gone
@@ -8077,6 +8079,12 @@ export class HexgridConfigurator {
                     hex.classList.remove('town-settlement', 'town-hamlet', 'town-town', 'town-city', 'town-keep');
                     // Add town-ruin class to show the emoji
                     hex.classList.add('town-ruin');
+                    // Add war-ruin class if it's from war
+                    if (fromWar) {
+                        hex.classList.add('town-ruin-war');
+                    } else {
+                        hex.classList.remove('town-ruin-war');
+                    }
                     // Don't hide settlement icons for ruins - we want to see the emoji
                     hex.classList.remove('hide-settlement-icons');
                     return; // Early return - don't process further for ruins
