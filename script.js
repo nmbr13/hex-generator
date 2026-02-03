@@ -147,8 +147,8 @@ class TraderAgent extends Agent {
             const baseValue = hexgrid.baseTraversabilityValues.get(key) || 3;
             const agentImprovement = newValue - baseValue;
             
-            // Use configurable trail threshold from hexgrid
-            let trailThreshold = hexgrid.trailThreshold || 8;
+            // Use configurable trail threshold from hexgrid (increased to reduce scattered roads)
+            let trailThreshold = hexgrid.trailThreshold || 15; // Increased from 8 to 15
             
             // Water hexes require 2x the threshold
             const terrain = hexgrid.terrainData.get(key);
@@ -169,6 +169,17 @@ class TraderAgent extends Agent {
     
     update(hexgrid) {
         super.update(hexgrid);
+        
+        // Ensure trader always has a goal (a town to visit)
+        // Traders should never wander aimlessly - they must have a destination
+        if (!this.goal || this.reached) {
+            // Find a new destination immediately
+            this.findNewDestination(hexgrid);
+            // If still no goal after trying to find one, return home
+            if (!this.goal) {
+                this.setGoal(this.homeTown, hexgrid);
+            }
+        }
         
         // Create roads as trader moves (only if home settlement is town or larger)
         if (this.goal && !this.reached) {
@@ -252,6 +263,9 @@ class TraderAgent extends Agent {
             }
             
             this.setGoal(destination, hexgrid);
+        } else {
+            // No other towns available - return home
+            this.setGoal(this.homeTown, hexgrid);
         }
     }
     
@@ -409,7 +423,17 @@ class SettlerAgent extends Agent {
     }
     
     findBestLocation(hexgrid) {
-        // Search for the highest value non-water hex within a reasonable radius
+        // First, check if there are distant land masses reachable via sea routes
+        // Settlers should prioritize resettling distant land masses
+        const distantLandMassTarget = this.findDistantLandMassTarget(hexgrid);
+        
+        if (distantLandMassTarget) {
+            // Target a distant land mass for resettlement
+            this.setGoal(distantLandMassTarget, hexgrid);
+            return;
+        }
+        
+        // Otherwise, search for the highest value non-water hex within a reasonable radius
         const searchRadius = this.searchRadius || 8;
         const candidates = [];
         
@@ -569,6 +593,91 @@ class SettlerAgent extends Agent {
         // Water terrain that settlers should avoid
         const waterTypes = ['Deep Ocean', 'Ocean'];
         return waterTypes.includes(terrainType);
+    }
+    
+    findDistantLandMassTarget(hexgrid) {
+        // Find land masses that don't have settlements and are reachable via sea routes
+        const simulationManager = hexgrid.simulationManager;
+        if (!simulationManager) return null;
+        
+        // Get current land mass (where settler is)
+        const currentKey = `${this.current.col},${this.current.row}`;
+        const currentTerrain = hexgrid.terrainData.get(currentKey);
+        const waterTypes = ['Ocean', 'Deep Ocean', 'Coast'];
+        
+        // If settler is on water, they might be following a sea route - allow this
+        if (currentTerrain && waterTypes.includes(currentTerrain.type)) {
+            return null; // Already on water, continue current path
+        }
+        
+        // Detect all land masses
+        const landMasses = simulationManager.detectLandMasses();
+        
+        // Find land masses without settlements
+        const unoccupiedLandMasses = [];
+        for (const mass of landMasses) {
+            let hasSettlement = false;
+            for (const hex of mass) {
+                const hexData = hexgrid.hexData.get(hex.key);
+                if (hexData && hexData.town && hexData.town.size !== 'ruin') {
+                    hasSettlement = true;
+                    break;
+                }
+            }
+            
+            if (!hasSettlement) {
+                // Check if this land mass is different from current one
+                const isCurrentMass = mass.some(h => h.key === currentKey);
+                if (!isCurrentMass) {
+                    unoccupiedLandMasses.push(mass);
+                }
+            }
+        }
+        
+        // If there are unoccupied distant land masses, target the closest one
+        if (unoccupiedLandMasses.length > 0) {
+            // Find closest coast hex in unoccupied land masses
+            let closestCoast = null;
+            let minDistance = Infinity;
+            
+            for (const mass of unoccupiedLandMasses) {
+                const coastHexes = simulationManager.findCoastHexes(mass);
+                for (const coast of coastHexes) {
+                    const distance = Math.abs(coast.col - this.current.col) + Math.abs(coast.row - this.current.row);
+                    if (distance < minDistance && distance > 5) { // Must be at least 5 hexes away
+                        minDistance = distance;
+                        closestCoast = coast;
+                    }
+                }
+            }
+            
+            if (closestCoast) {
+                // Find a good settlement location on this land mass
+                const targetMass = unoccupiedLandMasses.find(m => 
+                    m.some(h => h.key === closestCoast.key)
+                );
+                if (targetMass) {
+                    const candidates = [];
+                    for (const hex of targetMass) {
+                        const terrain = hexgrid.terrainData.get(hex.key);
+                        const hexData = hexgrid.hexData.get(hex.key);
+                        
+                        if (terrain && !hexData?.town && this.isSuitableTerrain(terrain.type)) {
+                            const hexValue = hexgrid.calculateHexValue(hex.col, hex.row);
+                            candidates.push({ ...hex, value: hexValue });
+                        }
+                    }
+                    
+                    if (candidates.length > 0) {
+                        // Pick highest value location
+                        candidates.sort((a, b) => b.value - a.value);
+                        return candidates[0];
+                    }
+                }
+            }
+        }
+        
+        return null;
     }
 }
 
@@ -1107,6 +1216,13 @@ class MerchantAgent extends Agent {
     update(hexgrid) {
         super.update(hexgrid);
         
+        // Ensure merchant always has a goal (a town to visit)
+        // Merchants should never wander aimlessly - they must have a destination
+        if (!this.goal || this.reached) {
+            // Find a new trading destination immediately
+            this.findTradingDestination(hexgrid);
+        }
+        
         if (this.reached && this.goal) {
             const goalKey = `${this.goal.col},${this.goal.row}`;
             const currentKey = `${this.current.col},${this.current.row}`;
@@ -1158,7 +1274,9 @@ class MerchantAgent extends Agent {
             // Don't visit ruins
             if (data.town && data.town.size !== 'ruin') {
                 const [col, row] = key.split(',').map(Number);
-                const wealth = data.wealth || 0;
+                // Get wealth from economy system (source of truth)
+                const economyData = hexgrid.economySystem?.towns.get(key);
+                const wealth = economyData?.wealth || data.wealth || 0;
                 const townSize = data.town.size || 'settlement';
                 const sizeWeight = this.getTownSizeWeight(townSize);
                 // Combine wealth and size for attractiveness
@@ -1182,6 +1300,9 @@ class MerchantAgent extends Agent {
             }
             
             this.setGoal(destination, hexgrid);
+        } else {
+            // No towns available - stay at current location (don't set goal to avoid wandering)
+            // This should rarely happen, but prevents merchants from wandering aimlessly
         }
     }
     
@@ -1674,6 +1795,143 @@ class MonsterAgent extends Agent {
         
         this.settled = true;
         this.destroyed = true; // Remove monster after settling
+    }
+}
+
+// ============================================================================
+// HERO AGENT
+// ============================================================================
+
+class HeroAgent extends Agent {
+    constructor(id, startPos, config) {
+        super(id, 'hero', startPos, config);
+        this.heroCost = config.heroCost || 0; // Cost paid (50% of city wealth)
+        this.heroPopulationCost = config.heroPopulationCost || 0; // Population cost (10% of city population)
+        this.homeSettlement = config.homeSettlement || null; // Reference to spawning settlement
+        const hexgrid = config.hexgrid || (startPos.hexgrid);
+        const settings = hexgrid?.agentSettings?.hero || {};
+        this.pathDeviation = config.pathDeviation || settings.pathDeviation || 0.1;
+        this.destroyed = false;
+    }
+    
+    findLairTarget(hexgrid) {
+        // Find nearest active lair
+        const lairs = [];
+        hexgrid.hexData.forEach((data, key) => {
+            if (data.lair && typeof data.lair === 'object') {
+                const lairData = data.lair;
+                if (lairData.status === 'active') {
+                    const [col, row] = key.split(',').map(Number);
+                    const distance = Math.abs(col - this.current.col) + Math.abs(row - this.current.row);
+                    lairs.push({ col, row, key, distance });
+                }
+            }
+        });
+        
+        if (lairs.length > 0) {
+            // Find nearest lair
+            lairs.sort((a, b) => a.distance - b.distance);
+            const target = lairs[0];
+            this.setGoal(target, hexgrid);
+        }
+    }
+    
+    abandonLair(hexgrid, lairKey, hexData) {
+        // Convert active lair to abandoned lair
+        if (hexData.lair && typeof hexData.lair === 'object') {
+            hexData.lair = {
+                danger: 0,
+                status: 'abandoned',
+                abandonedAt: hexgrid.eventLogger.currentTick,
+                abandonedBy: this.id
+            };
+            
+            // Remove traversability penalties for this hex and adjacent hexes
+            hexgrid.updateHexVisuals(lairKey);
+            const [col, row] = lairKey.split(',').map(Number);
+            const neighbors = hexgrid.getNeighbors(col, row);
+            neighbors.forEach(neighbor => {
+                const neighborKey = `${neighbor.col},${neighbor.row}`;
+                if (neighbor.col >= 0 && neighbor.col < hexgrid.width &&
+                    neighbor.row >= 0 && neighbor.row < hexgrid.height) {
+                    hexgrid.updateHexVisuals(neighborKey);
+                }
+            });
+            
+            hexgrid.logEvent('lair_abandoned', {
+                lair: lairKey,
+                abandonedBy: this.id,
+                heroCost: this.heroCost,
+                tick: hexgrid.eventLogger.currentTick
+            });
+            
+            // Log to hex events
+            hexgrid.logHexEvent(lairKey, 'lair_abandoned', {
+                abandonedBy: this.id,
+                heroCost: this.heroCost,
+                reason: 'hero_attack'
+            });
+        }
+    }
+    
+    update(hexgrid) {
+        super.update(hexgrid);
+        
+        // Check if warrior should be destroyed
+        if (this.destroyed) {
+            return;
+        }
+        
+        // If no goal, find a lair target
+        if (!this.goal || this.reached) {
+            this.findLairTarget(hexgrid);
+        }
+        
+        // If reached goal and it's a lair, resolve combat
+        if (this.reached && this.goal) {
+            const lairKey = `${this.current.col},${this.current.row}`;
+            const hexData = hexgrid.hexData.get(lairKey);
+            const lairData = hexData?.lair;
+            
+            if (lairData && typeof lairData === 'object' && lairData.status === 'active') {
+                const lairDanger = lairData.danger || 1;
+                
+                if (this.heroCost > lairDanger) {
+                    // Hero wins - abandon lair
+                    this.abandonLair(hexgrid, lairKey, hexData);
+                    hexgrid.logEvent('hero_defeated_lair', {
+                        heroId: this.id,
+                        lair: lairKey,
+                        heroCost: this.heroCost,
+                        lairDanger: lairDanger,
+                        tick: hexgrid.eventLogger.currentTick
+                    });
+                } else if (lairDanger > this.heroCost) {
+                    // Lair wins - increase danger by 30%
+                    const oldDanger = lairDanger;
+                    lairData.danger = Math.floor(lairDanger * 1.3);
+                    hexgrid.logEvent('hero_failed_attack', {
+                        heroId: this.id,
+                        lair: lairKey,
+                        heroCost: this.heroCost,
+                        oldDanger: oldDanger,
+                        newDanger: lairData.danger,
+                        tick: hexgrid.eventLogger.currentTick
+                    });
+                    hexgrid.logHexEvent(lairKey, 'lair_danger_increased', {
+                        oldDanger: oldDanger,
+                        newDanger: lairData.danger,
+                        increase: lairData.danger - oldDanger,
+                        reason: 'hero_attack_failed',
+                        heroCost: this.heroCost
+                    });
+                    hexgrid.updateHexVisuals(lairKey);
+                }
+                
+                // Hero always destroyed after combat (regardless of outcome)
+                this.destroyed = true;
+            }
+        }
     }
 }
 
@@ -2283,6 +2541,14 @@ class PopulationSystem {
             return; // Check every 10 ticks instead of every tick
         }
         
+        // Only cities and keeps consume resources - settlements, hamlets, and towns don't
+        const hexData = this.hexgrid.hexData.get(townKey);
+        const size = hexData?.town?.size || 'settlement';
+        if (size !== 'city' && size !== 'keep') {
+            // Skip resource consumption for settlements, hamlets, and towns
+            return;
+        }
+        
         const demand = this.calculateResourceDemand(townKey, townData);
         const supply = this.calculateResourceSupply(townKey);
         const threshold = demand * this.resourceDemandThreshold;
@@ -2638,6 +2904,203 @@ class PopulationSystem {
         this.hexgrid.updateHexVisuals(townKey);
     }
     
+    checkAndWageWar(cityKey, cityHexData, cityTownData) {
+        // Check if there's another city within 2 hexes
+        const [cityCol, cityRow] = cityKey.split(',').map(Number);
+        const nearbyCities = [];
+        
+        this.hexgrid.hexData.forEach((data, key) => {
+            if (data.town && data.town.size === 'city' && key !== cityKey) {
+                const [col, row] = key.split(',').map(Number);
+                const distance = Math.abs(cityCol - col) + Math.abs(cityRow - row);
+                if (distance <= 2) {
+                    // Get population and wealth for this city
+                    const popData = this.towns.get(key);
+                    const econData = this.hexgrid.economySystem?.towns.get(key);
+                    const population = popData?.population || data.town.population || 0;
+                    const wealth = econData?.wealth || data.wealth || 0;
+                    
+                    nearbyCities.push({
+                        key,
+                        col,
+                        row,
+                        distance,
+                        population,
+                        wealth,
+                        hexData: data,
+                        townData: popData
+                    });
+                }
+            }
+        });
+        
+        // If there are nearby cities, wage war
+        if (nearbyCities.length > 0) {
+            // Find the closest city (or first one if multiple)
+            nearbyCities.sort((a, b) => a.distance - b.distance);
+            const enemyCity = nearbyCities[0];
+            
+            // Get current city's population and wealth
+            const currentPop = cityTownData?.population || cityHexData.town?.population || 0;
+            const currentEconData = this.hexgrid.economySystem?.towns.get(cityKey);
+            const currentWealth = currentEconData?.wealth || cityHexData.wealth || 0;
+            
+            // Determine attacker (larger population attacks)
+            const attackerKey = currentPop > enemyCity.population ? cityKey : enemyCity.key;
+            const defenderKey = attackerKey === cityKey ? enemyCity.key : cityKey;
+            
+            const attackerData = attackerKey === cityKey ? {
+                key: cityKey,
+                population: currentPop,
+                wealth: currentWealth,
+                hexData: cityHexData,
+                townData: cityTownData
+            } : {
+                key: enemyCity.key,
+                population: enemyCity.population,
+                wealth: enemyCity.wealth,
+                hexData: enemyCity.hexData,
+                townData: enemyCity.townData
+            };
+            
+            const defenderData = defenderKey === cityKey ? {
+                key: cityKey,
+                population: currentPop,
+                wealth: currentWealth,
+                hexData: cityHexData,
+                townData: cityTownData
+            } : {
+                key: enemyCity.key,
+                population: enemyCity.population,
+                wealth: enemyCity.wealth,
+                hexData: enemyCity.hexData,
+                townData: enemyCity.townData
+            };
+            
+            // Determine winner (most wealth wins)
+            const winnerKey = attackerData.wealth > defenderData.wealth ? attackerKey : defenderKey;
+            const loserKey = winnerKey === attackerKey ? defenderKey : attackerKey;
+            
+            const winnerData = winnerKey === cityKey ? {
+                key: cityKey,
+                population: currentPop,
+                wealth: currentWealth,
+                hexData: cityHexData,
+                townData: cityTownData
+            } : {
+                key: enemyCity.key,
+                population: enemyCity.population,
+                wealth: enemyCity.wealth,
+                hexData: enemyCity.hexData,
+                townData: enemyCity.townData
+            };
+            
+            const loserData = loserKey === cityKey ? {
+                key: cityKey,
+                population: currentPop,
+                wealth: currentWealth,
+                hexData: cityHexData,
+                townData: cityTownData
+            } : {
+                key: enemyCity.key,
+                population: enemyCity.population,
+                wealth: enemyCity.wealth,
+                hexData: enemyCity.hexData,
+                townData: enemyCity.townData
+            };
+            
+            // Log war event
+            this.hexgrid.logEvent('city_war', {
+                attacker: attackerKey,
+                defender: defenderKey,
+                attackerPopulation: attackerData.population,
+                defenderPopulation: defenderData.population,
+                attackerWealth: attackerData.wealth,
+                defenderWealth: defenderData.wealth,
+                winner: winnerKey,
+                loser: loserKey,
+                tick: this.hexgrid.eventLogger.currentTick
+            });
+            
+            // Log to both cities' hex events
+            this.hexgrid.logHexEvent(attackerKey, 'city_war', {
+                attacker: attackerKey,
+                defender: defenderKey,
+                attackerPopulation: attackerData.population,
+                defenderPopulation: defenderData.population,
+                attackerWealth: attackerData.wealth,
+                defenderWealth: defenderData.wealth,
+                winner: winnerKey,
+                loser: loserKey
+            });
+            
+            this.hexgrid.logHexEvent(defenderKey, 'city_war', {
+                attacker: attackerKey,
+                defender: defenderKey,
+                attackerPopulation: attackerData.population,
+                defenderPopulation: defenderData.population,
+                attackerWealth: attackerData.wealth,
+                defenderWealth: defenderData.wealth,
+                winner: winnerKey,
+                loser: loserKey
+            });
+            
+            // Apply consequences to winner
+            const winnerEconData = this.hexgrid.economySystem?.towns.get(winnerKey);
+            const winnerPopData = this.towns.get(winnerKey);
+            
+            if (winnerEconData) {
+                // Winner loses 50% of wealth
+                const wealthLoss = Math.floor(winnerEconData.wealth * 0.5);
+                winnerEconData.wealth = Math.max(0, winnerEconData.wealth - wealthLoss);
+                
+                // Sync to hexData
+                const winnerHexData = this.hexgrid.hexData.get(winnerKey);
+                if (winnerHexData) {
+                    winnerHexData.wealth = winnerEconData.wealth;
+                }
+                
+                // Log wealth decrease
+                this.hexgrid.logHexEvent(winnerKey, 'wealth_decrease', {
+                    reason: 'city_war',
+                    oldWealth: winnerEconData.wealth + wealthLoss,
+                    newWealth: winnerEconData.wealth,
+                    decrease: wealthLoss
+                });
+            }
+            
+            if (winnerPopData) {
+                // Winner loses 100% of population (population goes to 0)
+                const oldPopulation = winnerPopData.population;
+                winnerPopData.population = 0;
+                
+                // Sync to hexData
+                const winnerHexData = this.hexgrid.hexData.get(winnerKey);
+                if (winnerHexData && winnerHexData.town) {
+                    winnerHexData.town.population = 0;
+                }
+                
+                // Log population decrease
+                this.hexgrid.logHexEvent(winnerKey, 'population_decrease', {
+                    reason: 'city_war',
+                    oldPopulation: oldPopulation,
+                    newPopulation: 0,
+                    decrease: oldPopulation
+                });
+            }
+            
+            // Apply consequences to loser - convert to ruin
+            const loserPopData = this.towns.get(loserKey);
+            if (loserPopData) {
+                this.convertToRuin(loserKey, loserPopData);
+            }
+            
+            // Update visuals for both cities
+            this.hexgrid.updateHexVisuals(winnerKey);
+            this.hexgrid.updateHexVisuals(loserKey);
+        }
+    }
+    
     updateTownEvolution(townKey, townData, tick) {
         // Check for town evolution every 10 ticks for faster response
         if (tick % 10 !== 0) return;
@@ -2701,10 +3164,16 @@ class PopulationSystem {
                 this.hexgrid.simulationManager.spawnAgentsForSettlement(townKey, hexData.town);
             }
             
-            // When settlement evolves to city (at 100 population), spawn a settler to expand
+            // When settlement evolves to city (at 100 population), check for nearby cities and wage war
             if (newSize === 'city' && oldSize === 'town') {
-                // Spawn 1 settler to found a new settlement
-                this.spawnSettlers(townKey, hexData.town, 1);
+                // Check for nearby cities within 2 hexes
+                this.checkAndWageWar(townKey, hexData, townData);
+                
+                // Spawn 1 settler to found a new settlement (if city survives the war)
+                const hexDataAfterWar = this.hexgrid.hexData.get(townKey);
+                if (hexDataAfterWar && hexDataAfterWar.town && hexDataAfterWar.town.size !== 'ruin') {
+                    this.spawnSettlers(townKey, hexDataAfterWar.town, 1);
+                }
             }
             
             // When city evolves to keep, spawn a settler to expand
@@ -2810,11 +3279,19 @@ class SimulationManager {
         // Decay roads based on usage
         this.hexgrid.decayRoads(this.tick);
         
-        // Update road tiers and create new roads periodically (every 10 ticks)
-        if (this.tick % 10 === 0) {
-            this.hexgrid.updateRoadTiers();
-            // Also create roads from high traversability values
-            this.hexgrid.createRoadsFromTraversability();
+        // Update roads based on traversability distribution periodically (every 20 ticks)
+        if (this.tick % 20 === 0) {
+            this.hexgrid.updateRoadsByPercentile();
+        }
+        
+        // Create curving paths between towns and high traversability hexes every 10 iterations
+        // Only run if simulation is actually running and grid exists
+        if (this.tick % 10 === 0 && this.running && this.hexgrid && this.hexgrid.hexgrid) {
+            try {
+                this.hexgrid.createCurvingPathsBetweenTowns();
+            } catch (error) {
+                console.warn('Error creating curving paths:', error);
+            }
         }
         
         // Update all systems
@@ -2827,9 +3304,14 @@ class SimulationManager {
         // Spawn monsters from lairs (2% chance per lair per update)
         this.spawnMonsters();
         
-        // Check if only one settlement exists - spawn settler on coast if so
+        // Check if less than 3 settlements exist - spawn settler on coast if so
         if (this.tick % 50 === 0) { // Check every 50 ticks
             this.checkAndSpawnLoneSettlementSettler();
+        }
+        
+        // Create sea routes between disparate land masses periodically
+        if (this.tick % 100 === 0) { // Check every 100 ticks
+            this.createSeaRoutesBetweenLandMasses();
         }
         
         // Update all agents
@@ -2927,7 +3409,7 @@ class SimulationManager {
         const rows = [];
         
         // Add agent type rows - show all types, even if 0
-        const agentTypes = ['trader', 'gatherer', 'settler', 'explorer', 'merchant', 'monster', 'taxCollector'];
+        const agentTypes = ['trader', 'gatherer', 'settler', 'explorer', 'merchant', 'monster', 'taxCollector', 'hero'];
         agentTypes.forEach(type => {
             const count = agentCounts[type] || 0;
             rows.push(`<tr><td class="text-light small">${type.charAt(0).toUpperCase() + type.slice(1)}</td><td class="text-light small text-end">${count}</td></tr>`);
@@ -3018,8 +3500,17 @@ class SimulationManager {
     }
     
     updateAgentVisuals() {
-        // Remove old agent markers
-        this.hexgrid.hexgrid.querySelectorAll('.agent-marker').forEach(marker => marker.remove());
+        // Track existing markers by agent ID
+        const existingMarkers = new Map();
+        this.hexgrid.hexgrid.querySelectorAll('.agent-marker').forEach(marker => {
+            const agentId = marker.dataset.agentId;
+            if (agentId) {
+                existingMarkers.set(agentId, marker);
+            }
+        });
+        
+        // Track which agents are still active
+        const activeAgentIds = new Set();
         
         // Add agent markers - show all agents, not just when simulation is running
         // This allows settlers to be visible even before simulation starts
@@ -3027,30 +3518,65 @@ class SimulationManager {
             // Skip settled settlers (they've been removed from simulation)
             if (agent.settled) return;
             
+            activeAgentIds.add(agent.id);
             const coordinate = this.hexgrid.getCoordinateFromKey(`${agent.current.col},${agent.current.row}`);
             const hex = this.hexgrid.hexgrid.querySelector(
                 `[data-coordinate="${coordinate}"]`
             );
+            
             if (hex) {
-                const marker = document.createElement('div');
-                marker.className = `agent-marker agent-${agent.type}`;
-                marker.dataset.agentId = agent.id;
-                marker.title = `${agent.type} (${agent.id})`;
+                let marker = existingMarkers.get(agent.id);
                 
-                // Use emoji for settler instead of colored circle
-                if (agent.type === 'settler') {
-                    marker.textContent = '👤';
-                    marker.style.background = 'transparent';
-                    marker.style.border = 'none';
-                    marker.style.width = '20px';
-                    marker.style.height = '20px';
-                    marker.style.fontSize = '16px';
-                    marker.style.display = 'flex';
-                    marker.style.alignItems = 'center';
-                    marker.style.justifyContent = 'center';
+                if (marker) {
+                    // Marker exists - check if it needs to move to a different hex
+                    const currentHex = marker.parentElement;
+                    if (currentHex !== hex) {
+                        // Agent moved to a different hex - move the marker
+                        // The CSS transition will handle the smooth movement
+                        hex.appendChild(marker);
+                    }
+                    // Position will update via CSS transition if needed
+                } else {
+                    // Create new marker
+                    marker = document.createElement('div');
+                    marker.className = `agent-marker agent-${agent.type}`;
+                    marker.dataset.agentId = agent.id;
+                    marker.title = `${agent.type} (${agent.id})`;
+                    
+                    // Use emoji for settler instead of colored circle
+                    if (agent.type === 'settler') {
+                        marker.textContent = '👤';
+                        marker.style.background = 'transparent';
+                        marker.style.border = 'none';
+                        marker.style.width = '20px';
+                        marker.style.height = '20px';
+                        marker.style.fontSize = '16px';
+                        marker.style.display = 'flex';
+                        marker.style.alignItems = 'center';
+                        marker.style.justifyContent = 'center';
+                    }
+                    
+                    // Start with opacity 0 and fade in
+                    marker.style.opacity = '0';
+                    hex.appendChild(marker);
+                    // Trigger fade-in after a brief delay to allow DOM update
+                    requestAnimationFrame(() => {
+                        marker.style.opacity = '1';
+                    });
                 }
-                
-                hex.appendChild(marker);
+            }
+        });
+        
+        // Remove markers for agents that no longer exist
+        existingMarkers.forEach((marker, agentId) => {
+            if (!activeAgentIds.has(agentId)) {
+                // Fade out before removing
+                marker.style.opacity = '0';
+                setTimeout(() => {
+                    if (marker.parentElement) {
+                        marker.remove();
+                    }
+                }, 200); // Match transition duration
             }
         });
     }
@@ -3104,7 +3630,6 @@ class SimulationManager {
         const gathererSpawnRate = this.hexgrid.agentSpawnRates?.gatherer || 1;
         const explorerSpawnRate = this.hexgrid.agentSpawnRates?.explorer || 1;
         const merchantSpawnRate = this.hexgrid.agentSpawnRates?.merchant || 1;
-        
         // Spawn agents based on settlement size
         if (size === 'settlement') {
             // Settlements: gatherers and explorers (scaled by spawn rate)
@@ -3174,6 +3699,7 @@ class SimulationManager {
                 this.addAgent(agent);
                 spawned++;
             }
+            
         } else if (size === 'city') {
             // Cities: gatherers, traders, merchants, explorers (scaled by spawn rate)
             const gathererCount = Math.max(0, Math.floor(gathererSpawnRate * (2 + Math.random()))); // 2-3x spawn rate
@@ -3226,6 +3752,65 @@ class SimulationManager {
                 });
                 this.addAgent(agent);
                 spawned++;
+            }
+            
+            // Spawn heroes (only cities can spawn heroes)
+            const heroSpawnRate = this.hexgrid.agentSpawnRates?.hero || this.hexgrid.agentSpawnRates?.warrior || 1;
+            const heroCount = Math.floor(heroSpawnRate); // 1x spawn rate
+            for (let i = 0; i < heroCount; i++) {
+                // Get city wealth and population
+                const economySystem = this.hexgrid.economySystem;
+                const townEconData = economySystem?.towns.get(townKey);
+                const populationSystem = this.hexgrid.populationSystem;
+                const townPopData = populationSystem?.towns.get(townKey);
+                const hexData = this.hexgrid.hexData.get(townKey);
+                const currentWealth = townEconData?.wealth || hexData?.wealth || 0;
+                const currentPopulation = townPopData?.population || hexData?.town?.population || 0;
+                
+                // Calculate hero cost (50% of wealth and 10% of population)
+                const heroCost = Math.floor(currentWealth * 0.5);
+                const heroPopulationCost = Math.floor(currentPopulation * 0.1);
+                
+                if (heroCost > 0 && heroPopulationCost > 0 && townEconData && townPopData) {
+                    // Deduct wealth
+                    townEconData.wealth = Math.max(0, townEconData.wealth - heroCost);
+                    // Deduct population
+                    townPopData.population = Math.max(0, townPopData.population - heroPopulationCost);
+                    
+                    // Sync to hexData
+                    if (hexData) {
+                        hexData.wealth = townEconData.wealth;
+                        if (hexData.town) {
+                            hexData.town.population = townPopData.population;
+                        }
+                    }
+                    
+                    // Create hero
+                    const heroId = `hero_${this.tick}_${townKey}_${i}_${Math.random()}`;
+                    const hero = new HeroAgent(heroId, townPos, {
+                        heroCost: heroCost,
+                        heroPopulationCost: heroPopulationCost,
+                        homeSettlement: { key: townKey, col: townPos.col, row: townPos.row },
+                        pathDeviation: pathDeviation,
+                        hexgrid: this.hexgrid
+                    });
+                    
+                    // Find lair target
+                    hero.findLairTarget(this.hexgrid);
+                    
+                    this.addAgent(hero);
+                    spawned++;
+                    
+                    this.hexgrid.logEvent('hero_spawned', {
+                        fromCity: townKey,
+                        heroId: heroId,
+                        heroCost: heroCost,
+                        heroPopulationCost: heroPopulationCost,
+                        remainingWealth: townEconData.wealth,
+                        remainingPopulation: townPopData.population,
+                        tick: this.tick
+                    });
+                }
             }
         } else if (size === 'keep') {
             // Keeps: gatherers, traders, merchants, tax collector, explorers (scaled by spawn rate)
@@ -3286,6 +3871,7 @@ class SimulationManager {
                 this.addAgent(agent);
                 spawned++;
             }
+            
         }
         
         return spawned;
@@ -3383,9 +3969,9 @@ class SimulationManager {
                 // Calculate spawn rate using settings
                 // Danger bonus: +0.1% per danger point
                 const lairSettings = this.hexgrid.settlementSettings?.lair || {};
-                const baseRate = lairSettings.baseSpawnRate || 0.05; // 5% base spawn chance
-                const dangerBonusPerPoint = lairSettings.dangerBonusPerPoint || 0.001; // 0.1% per danger point
-                const maxSpawnRate = lairSettings.maxSpawnRate || 0.50; // Max 50%
+                const baseRate = lairSettings.baseSpawnRate || 0.15; // 15% base spawn chance (increased from 5%)
+                const dangerBonusPerPoint = lairSettings.dangerBonusPerPoint || 0.003; // 0.3% per danger point (increased from 0.1%)
+                const maxSpawnRate = lairSettings.maxSpawnRate || 0.75; // Max 75% (increased from 50%)
                 const dangerBonus = Math.min(danger * dangerBonusPerPoint, maxSpawnRate - baseRate);
                 const spawnRate = Math.min(baseRate + dangerBonus, maxSpawnRate);
                 
@@ -3473,28 +4059,401 @@ class SimulationManager {
             if (data.lair) {
                 const lairData = typeof data.lair === 'object' ? data.lair : {};
                 if (lairData.status === 'abandoned' && Math.random() < 0.02) {
-                    // Revert to active lair with danger 1
-                    data.lair = { danger: 1, status: 'active' };
-                    this.hexgrid.updateHexVisuals(key);
-                    this.hexgrid.logEvent('lair_reactivated', {
-                        lair: key,
-                        tick: this.tick
+                    // Check if lair is within 2 hexes of any city or keep
+                    const [lairCol, lairRow] = key.split(',').map(Number);
+                    let tooCloseToCity = false;
+                    
+                    this.hexgrid.hexData.forEach((settlementData, settlementKey) => {
+                        if (settlementData.town && settlementData.town.size !== 'ruin') {
+                            const size = settlementData.town.size || 'settlement';
+                            if (size === 'city' || size === 'keep') {
+                                const [settlementCol, settlementRow] = settlementKey.split(',').map(Number);
+                                const distance = Math.abs(lairCol - settlementCol) + Math.abs(lairRow - settlementRow);
+                                if (distance <= 2) {
+                                    tooCloseToCity = true;
+                                }
+                            }
+                        }
                     });
                     
-                    // Log to hex events
-                    this.hexgrid.logHexEvent(key, 'lair_reactivated', {
-                        oldStatus: 'abandoned',
-                        newStatus: 'active',
-                        danger: 1
-                    });
+                    // Only reactivate if not too close to a city or keep
+                    if (!tooCloseToCity) {
+                        // Revert to active lair with danger 1
+                        data.lair = { danger: 1, status: 'active' };
+                        this.hexgrid.updateHexVisuals(key);
+                        this.hexgrid.logEvent('lair_reactivated', {
+                            lair: key,
+                            tick: this.tick
+                        });
+                        
+                        // Log to hex events
+                        this.hexgrid.logHexEvent(key, 'lair_reactivated', {
+                            oldStatus: 'abandoned',
+                            newStatus: 'active',
+                            danger: 1
+                        });
+                    }
                 }
             }
         });
+        
+        // Check if there are any non-abandoned lairs on the map
+        let hasNonAbandonedLair = false;
+        this.hexgrid.hexData.forEach((data, key) => {
+            if (data.lair) {
+                const lairData = typeof data.lair === 'object' ? data.lair : {};
+                // Check if lair is non-abandoned
+                if (data.lair === true || lairData.status !== 'abandoned' || lairData.status === undefined) {
+                    hasNonAbandonedLair = true;
+                }
+            }
+        });
+        
+        // If no non-abandoned lairs exist, spawn one on a random land hex
+        if (!hasNonAbandonedLair) {
+            const landHexes = [];
+            
+            // Collect all land hexes that don't have a town or lair
+            for (let col = 0; col < this.hexgrid.width; col++) {
+                for (let row = 0; row < this.hexgrid.height; row++) {
+                    const key = `${col},${row}`;
+                    const terrain = this.hexgrid.terrainData.get(key);
+                    const hexData = this.hexgrid.hexData.get(key);
+                    
+                    // Skip if no terrain data
+                    if (!terrain) continue;
+                    
+                    // Skip water hexes
+                    const waterTypes = ['Ocean', 'Deep Ocean', 'Coast'];
+                    if (waterTypes.includes(terrain.type)) continue;
+                    
+                    // Skip if already has a town or lair
+                    if (hexData && (hexData.town || hexData.lair)) continue;
+                    
+                    // This is a valid land hex for spawning a lair
+                    landHexes.push({ col, row, key });
+                }
+            }
+            
+            // If we found valid land hexes, spawn a lair on a random one
+            if (landHexes.length > 0) {
+                const randomHex = landHexes[Math.floor(Math.random() * landHexes.length)];
+                const hexData = this.hexgrid.hexData.get(randomHex.key) || {};
+                
+                // Create lair
+                hexData.lair = { danger: 1, status: 'active' };
+                this.hexgrid.hexData.set(randomHex.key, hexData);
+                this.hexgrid.updateHexVisuals(randomHex.key);
+                
+                this.hexgrid.logEvent('lair_spawned_no_non_abandoned_lairs', {
+                    location: randomHex.key,
+                    tick: this.tick
+                });
+                
+                // Log to hex events
+                this.hexgrid.logHexEvent(randomHex.key, 'lair_founded', {
+                    reason: 'spawned_no_non_abandoned_lairs',
+                    danger: 1,
+                    status: 'active'
+                });
+            }
+        }
     }
     
     clear() {
         this.agents = [];
         this.tick = 0;
+    }
+    
+    detectLandMasses() {
+        // Use flood fill to find connected components of land hexes
+        const visited = new Set();
+        const landMasses = [];
+        const waterTypes = ['Ocean', 'Deep Ocean', 'Coast'];
+        
+        for (let col = 0; col < this.hexgrid.width; col++) {
+            for (let row = 0; row < this.hexgrid.height; row++) {
+                const key = `${col},${row}`;
+                if (visited.has(key)) continue;
+                
+                const terrain = this.hexgrid.terrainData.get(key);
+                if (!terrain || waterTypes.includes(terrain.type)) continue;
+                
+                // Found a land hex - flood fill to find all connected land hexes
+                const landMass = this.floodFillLandMass(col, row, visited, waterTypes);
+                if (landMass.length > 0) {
+                    landMasses.push(landMass);
+                }
+            }
+        }
+        
+        return landMasses;
+    }
+    
+    floodFillLandMass(startCol, startRow, visited, waterTypes) {
+        const landMass = [];
+        const queue = [{ col: startCol, row: startRow }];
+        const massVisited = new Set();
+        
+        while (queue.length > 0) {
+            const current = queue.shift();
+            const key = `${current.col},${current.row}`;
+            
+            if (visited.has(key) || massVisited.has(key)) continue;
+            if (current.col < 0 || current.col >= this.hexgrid.width ||
+                current.row < 0 || current.row >= this.hexgrid.height) continue;
+            
+            const terrain = this.hexgrid.terrainData.get(key);
+            if (!terrain || waterTypes.includes(terrain.type)) continue;
+            
+            visited.add(key);
+            massVisited.add(key);
+            landMass.push({ col: current.col, row: current.row, key });
+            
+            // Add neighbors to queue
+            const neighbors = this.hexgrid.getNeighbors(current.col, current.row);
+            neighbors.forEach(neighbor => {
+                if (neighbor.col >= 0 && neighbor.col < this.hexgrid.width &&
+                    neighbor.row >= 0 && neighbor.row < this.hexgrid.height) {
+                    queue.push(neighbor);
+                }
+            });
+        }
+        
+        return landMass;
+    }
+    
+    findCoastHexes(landMass) {
+        // Find hexes that are adjacent to water (coast hexes)
+        const coastHexes = [];
+        const waterTypes = ['Ocean', 'Deep Ocean'];
+        
+        for (const landHex of landMass) {
+            const neighbors = this.hexgrid.getNeighbors(landHex.col, landHex.row);
+            for (const neighbor of neighbors) {
+                if (neighbor.col < 0 || neighbor.col >= this.hexgrid.width ||
+                    neighbor.row < 0 || neighbor.row >= this.hexgrid.height) continue;
+                
+                const neighborKey = `${neighbor.col},${neighbor.row}`;
+                const terrain = this.hexgrid.terrainData.get(neighborKey);
+                
+                // Check if this land hex is adjacent to water (making it a coast hex)
+                if (terrain && (terrain.type === 'Coast' || waterTypes.includes(terrain.type))) {
+                    // Check if we already have this coast hex
+                    const existing = coastHexes.find(c => c.key === landHex.key);
+                    if (!existing) {
+                        coastHexes.push(landHex);
+                    }
+                    break; // Found water adjacent, this is a coast hex
+                }
+            }
+        }
+        
+        return coastHexes;
+    }
+    
+    createSeaRoutesBetweenLandMasses() {
+        // Detect separate land masses (islands/continents)
+        const landMasses = this.detectLandMasses();
+        
+        // If we have 2+ land masses, create sea routes between them
+        if (landMasses.length >= 2) {
+            // Find closest coast hexes between each pair of land masses
+            for (let i = 0; i < landMasses.length; i++) {
+                for (let j = i + 1; j < landMasses.length; j++) {
+                    const mass1 = landMasses[i];
+                    const mass2 = landMasses[j];
+                    
+                    // Find closest coast hexes between these two land masses
+                    const route = this.findClosestCoastRoute(mass1, mass2);
+                    
+                    if (route) {
+                        // Create sea route between these coast hexes
+                        this.createSeaRoute(route.from, route.to);
+                    }
+                }
+            }
+        }
+    }
+    
+    findClosestCoastRoute(mass1, mass2) {
+        // Find all coast hexes for each land mass
+        const coast1 = this.findCoastHexes(mass1);
+        const coast2 = this.findCoastHexes(mass2);
+        
+        if (coast1.length === 0 || coast2.length === 0) return null;
+        
+        // Find closest pair of coast hexes
+        let minDistance = Infinity;
+        let closestPair = null;
+        
+        for (const c1 of coast1) {
+            for (const c2 of coast2) {
+                const distance = Math.abs(c1.col - c2.col) + Math.abs(c1.row - c2.row);
+                if (distance < minDistance) {
+                    minDistance = distance;
+                    closestPair = { from: c1, to: c2, distance };
+                }
+            }
+        }
+        
+        return closestPair;
+    }
+    
+    createSeaRoute(fromCoast, toCoast) {
+        // Check if route already exists
+        const routeKey = `${fromCoast.key}-${toCoast.key}`;
+        const reverseRouteKey = `${toCoast.key}-${fromCoast.key}`;
+        
+        // Store sea routes in hexgrid (we can use a Set or Map)
+        if (!this.hexgrid.seaRoutes) {
+            this.hexgrid.seaRoutes = new Set();
+        }
+        
+        if (this.hexgrid.seaRoutes.has(routeKey) || this.hexgrid.seaRoutes.has(reverseRouteKey)) {
+            return; // Route already exists
+        }
+        
+        // Use pathfinding to create a sea route through water
+        const path = this.findSeaPath(fromCoast, toCoast);
+        
+        if (path && path.length > 0) {
+            // Mark the route as existing
+            this.hexgrid.seaRoutes.add(routeKey);
+            
+            // Create roads/trails along the sea route (water hexes)
+            const currentTick = this.hexgrid.eventLogger.currentTick || 0;
+            for (const hex of path) {
+                const hexKey = `${hex.col},${hex.row}`;
+                // Initialize road for sea route (will show as a trail/road even in water)
+                this.hexgrid.initializeRoad(hexKey, currentTick);
+                
+                // Increase traversability significantly for sea routes
+                const baseValue = this.hexgrid.baseTraversabilityValues.get(hexKey) || 3;
+                const currentValue = this.hexgrid.traversableValues.get(hexKey) || baseValue;
+                // Set high traversability for established sea routes
+                this.hexgrid.traversableValues.set(hexKey, Math.max(currentValue, 20));
+            }
+            
+            this.hexgrid.logEvent('sea_route_created', {
+                from: fromCoast.key,
+                to: toCoast.key,
+                pathLength: path.length,
+                tick: this.tick
+            });
+            
+            // Log to hex events for both endpoints
+            this.hexgrid.logHexEvent(fromCoast.key, 'sea_route_created', {
+                to: toCoast.key,
+                pathLength: path.length
+            });
+            
+            this.hexgrid.logHexEvent(toCoast.key, 'sea_route_created', {
+                from: fromCoast.key,
+                pathLength: path.length
+            });
+        }
+    }
+    
+    findSeaPath(from, to) {
+        // Use A* pathfinding through water to find the best sea route
+        const start = { col: from.col, row: from.row };
+        const goal = { col: to.col, row: to.row };
+        
+        const openSet = [start];
+        const cameFrom = new Map();
+        const gScore = new Map();
+        const fScore = new Map();
+        const closedSet = new Set();
+        
+        const startKey = `${start.col},${start.row}`;
+        const goalKey = `${goal.col},${goal.row}`;
+        
+        gScore.set(startKey, 0);
+        fScore.set(startKey, this.hexgrid.heuristic(start, goal));
+        
+        while (openSet.length > 0) {
+            // Find node with lowest fScore
+            let current = openSet[0];
+            let currentKey = `${current.col},${current.row}`;
+            let lowestF = fScore.get(currentKey) || Infinity;
+            
+            for (const node of openSet) {
+                const key = `${node.col},${node.row}`;
+                const f = fScore.get(key) || Infinity;
+                if (f < lowestF) {
+                    current = node;
+                    currentKey = key;
+                    lowestF = f;
+                }
+            }
+            
+            if (currentKey === goalKey) {
+                // Reconstruct path
+                const path = [];
+                let node = goal;
+                while (node) {
+                    path.unshift(node);
+                    const nodeKey = `${node.col},${node.row}`;
+                    node = cameFrom.get(nodeKey);
+                }
+                return path;
+            }
+            
+            // Remove current from openSet and add to closedSet
+            const currentIndex = openSet.findIndex(n => `${n.col},${n.row}` === currentKey);
+            openSet.splice(currentIndex, 1);
+            closedSet.add(currentKey);
+            
+            // Check neighbors
+            const neighbors = this.hexgrid.getNeighbors(current.col, current.row);
+            for (const neighbor of neighbors) {
+                const neighborKey = `${neighbor.col},${neighbor.row}`;
+                
+                // Skip if out of bounds or already in closed set
+                if (neighbor.col < 0 || neighbor.col >= this.hexgrid.width ||
+                    neighbor.row < 0 || neighbor.row >= this.hexgrid.height ||
+                    closedSet.has(neighborKey)) {
+                    continue;
+                }
+                
+                // Prefer water hexes for sea routes (but allow coast as well)
+                const terrain = this.hexgrid.terrainData.get(neighborKey);
+                const terrainType = terrain?.type || '';
+                const waterTypes = ['Ocean', 'Deep Ocean', 'Coast'];
+                
+                // Calculate cost - prefer water, but allow any terrain
+                let terrainCost = 1.0;
+                if (waterTypes.includes(terrainType)) {
+                    // Water is preferred for sea routes
+                    if (terrainType === 'Coast') {
+                        terrainCost = 1.0; // Coast is easy
+                    } else if (terrainType === 'Ocean') {
+                        terrainCost = 2.0; // Ocean is moderate
+                    } else if (terrainType === 'Deep Ocean') {
+                        terrainCost = 3.0; // Deep Ocean is harder
+                    }
+                } else {
+                    // Land hexes are more expensive but allowed (for connecting through small islands)
+                    terrainCost = 5.0;
+                }
+                
+                // Calculate tentative gScore
+                const tentativeG = (gScore.get(currentKey) || 0) + terrainCost;
+                
+                if (!gScore.has(neighborKey) || tentativeG < gScore.get(neighborKey)) {
+                    cameFrom.set(neighborKey, current);
+                    gScore.set(neighborKey, tentativeG);
+                    fScore.set(neighborKey, tentativeG + this.hexgrid.heuristic(neighbor, goal));
+                    
+                    if (!openSet.find(n => `${n.col},${n.row}` === neighborKey)) {
+                        openSet.push(neighbor);
+                    }
+                }
+            }
+        }
+        
+        return null; // No path found
     }
     
     checkAndSpawnLoneSettlementSettler() {
@@ -3507,12 +4466,14 @@ class SimulationManager {
             }
         });
         
-        // If there's only one settlement, spawn a settler on a coast at least 5 hexes away
-        if (activeSettlements.length === 1) {
-            const settlement = activeSettlements[0];
+        // Check if there are any active settlers
+        const hasActiveSettlers = this.agents.some(agent => agent.type === 'settler' && !agent.settled);
+        
+        // If there are less than 3 settlements AND no active settlers, spawn a settler on a coast at least 5 hexes away
+        if (activeSettlements.length < 3 && !hasActiveSettlers) {
             const coastHexes = [];
             
-            // Find all coast hexes at least 5 hexes away
+            // Find all coast hexes
             for (let col = 0; col < this.hexgrid.width; col++) {
                 for (let row = 0; row < this.hexgrid.height; row++) {
                     const key = `${col},${row}`;
@@ -3525,13 +4486,21 @@ class SimulationManager {
                     // Must not have a settlement or lair
                     if (hexData && (hexData.town || hexData.lair)) continue;
                     
-                    // Calculate distance (Manhattan distance for hexes)
-                    const distance = Math.abs(col - settlement.col) + Math.abs(row - settlement.row);
-                    
-                    // Must be at least 5 hexes away
-                    if (distance >= 5) {
-                        coastHexes.push({ col, row, key, distance });
+                    // If there are existing settlements, must be at least 5 hexes away from all of them
+                    if (activeSettlements.length > 0) {
+                        let tooClose = false;
+                        for (const settlement of activeSettlements) {
+                            const distance = Math.abs(col - settlement.col) + Math.abs(row - settlement.row);
+                            if (distance < 5) {
+                                tooClose = true;
+                                break;
+                            }
+                        }
+                        if (tooClose) continue;
                     }
+                    
+                    // Valid coast hex
+                    coastHexes.push({ col, row, key });
                 }
             }
             
@@ -3551,10 +4520,11 @@ class SimulationManager {
                 // Give settler a goal to start exploring
                 settler.findBestLocation(this.hexgrid);
                 
+                const fromSettlement = activeSettlements.length > 0 ? activeSettlements[0].key : 'none';
                 this.hexgrid.logEvent('settler_spawned_lone_settlement', {
-                    fromSettlement: settlement.key,
+                    fromSettlement: fromSettlement,
                     spawnLocation: targetHex.key,
-                    distance: targetHex.distance,
+                    settlementCount: activeSettlements.length,
                     tick: this.tick
                 });
             }
@@ -3708,6 +4678,7 @@ export class HexgridConfigurator {
         this.highwayThreshold = 50; // Traversability needed to upgrade road to highway
         this.simulationAgents = []; // Active agents (legacy)
         this.simulationAnimationFrame = null;
+        this.seaRoutes = new Set(); // Track created sea routes to avoid duplicates
         
         // New simulation system (bare bones)
         this.eventLogger = new EventLogger();
@@ -3778,7 +4749,8 @@ export class HexgridConfigurator {
             trader: 1,
             gatherer: 1,
             explorer: 1,
-            merchant: 1
+            merchant: 1,
+            hero: 1
         };
         
         // Settlement/Lair settings
@@ -4054,7 +5026,7 @@ export class HexgridConfigurator {
         });
         
         // Setup agent spawn rate inputs
-        const spawnRateInputs = ['traderSpawnRate', 'gathererSpawnRate', 'explorerSpawnRate', 'merchantSpawnRate'];
+        const spawnRateInputs = ['traderSpawnRate', 'gathererSpawnRate', 'explorerSpawnRate', 'merchantSpawnRate', 'heroSpawnRate'];
         spawnRateInputs.forEach(inputId => {
             const input = document.getElementById(inputId);
             if (input) {
@@ -8067,11 +9039,14 @@ export class HexgridConfigurator {
                     node = cameFrom.get(nodeKey);
                 }
                 
-                // Mark all hexes in path as having roads and increase wealth
+                // Smooth the path to reduce grid-like appearance
+                const smoothedPath = this.smoothPath(path);
+                
+                // Mark all hexes in smoothed path as having roads and increase wealth
                 // Validate path stays within bounds
                 const currentTick = this.eventLogger.currentTick || 0;
-                for (let i = 0; i < path.length; i++) {
-                    const hex = path[i];
+                for (let i = 0; i < smoothedPath.length; i++) {
+                    const hex = smoothedPath[i];
                     // Ensure path stays within bounds
                     if (hex.col < 0 || hex.col >= this.width || 
                         hex.row < 0 || hex.row >= this.height) {
@@ -8157,6 +9132,13 @@ export class HexgridConfigurator {
                 const elevationDiff = Math.abs(neighborTerrainValue - currentTerrainValue);
                 terrainCost += elevationDiff * 2.0; // Penalty for elevation changes
                 
+                // Prefer existing roads (encourage branching off existing road network)
+                const neighborHexData = this.hexData.get(neighborKey);
+                if (neighborHexData && neighborHexData.road) {
+                    // Existing roads are much cheaper to use (encourage branching)
+                    terrainCost *= 0.1; // 90% cost reduction for existing roads
+                }
+                
                 // Calculate tentative gScore with terrain cost
                 const tentativeG = (gScore.get(currentKey) || 0) + terrainCost;
                 
@@ -8171,6 +9153,84 @@ export class HexgridConfigurator {
                 }
             }
         }
+    }
+    
+    smoothPath(path) {
+        // Remove unnecessary waypoints that create sharp angles
+        // If three consecutive points form a nearly straight line, remove the middle point
+        if (path.length <= 2) {
+            return path; // Can't smooth paths with 2 or fewer points
+        }
+        
+        const smoothed = [path[0]]; // Always keep the start
+        
+        for (let i = 1; i < path.length - 1; i++) {
+            const prev = path[i - 1];
+            const current = path[i];
+            const next = path[i + 1];
+            
+            // Calculate vectors
+            const v1 = { col: current.col - prev.col, row: current.row - prev.row };
+            const v2 = { col: next.col - current.col, row: next.row - current.row };
+            
+            // Calculate if the path is nearly straight
+            // For hex grids, check if the direction change is minimal
+            // If both vectors point in similar directions, the middle point is unnecessary
+            
+            // Normalize vectors (for hex grids, we can use Manhattan distance)
+            const len1 = Math.abs(v1.col) + Math.abs(v1.row);
+            const len2 = Math.abs(v2.col) + Math.abs(v2.row);
+            
+            if (len1 === 0 || len2 === 0) {
+                // Keep the point if vectors are zero-length
+                smoothed.push(current);
+                continue;
+            }
+            
+            // Calculate dot product (for hex grids, use a simplified approach)
+            // Check if the direction is similar by comparing normalized vectors
+            const dot = (v1.col * v2.col + v1.row * v2.row) / (len1 * len2);
+            
+            // If the angle is close to 0 (cosine close to 1), points are nearly collinear
+            // Threshold: if dot product > 0.7, consider it nearly straight
+            // Also check if the middle point is close to the line between prev and next
+            const distToLine = this.pointToLineDistance(current, prev, next);
+            
+            // Keep point if angle is significant OR if it's far from the straight line
+            if (dot < 0.7 || distToLine > 0.5) {
+                smoothed.push(current);
+            }
+            // Otherwise, skip this point (it's unnecessary)
+        }
+        
+        smoothed.push(path[path.length - 1]); // Always keep the end
+        return smoothed;
+    }
+    
+    pointToLineDistance(point, lineStart, lineEnd) {
+        // Calculate distance from point to line segment in hex grid
+        // Using Manhattan distance approximation for hex grids
+        const dx = lineEnd.col - lineStart.col;
+        const dy = lineEnd.row - lineStart.row;
+        
+        if (dx === 0 && dy === 0) {
+            // Line is a point, return distance to that point
+            return Math.abs(point.col - lineStart.col) + Math.abs(point.row - lineStart.row);
+        }
+        
+        // Project point onto line
+        const t = Math.max(0, Math.min(1, 
+            ((point.col - lineStart.col) * dx + (point.row - lineStart.row) * dy) / 
+            (dx * dx + dy * dy)
+        ));
+        
+        const proj = {
+            col: lineStart.col + t * dx,
+            row: lineStart.row + t * dy
+        };
+        
+        // Return Manhattan distance from point to projection
+        return Math.abs(point.col - proj.col) + Math.abs(point.row - proj.row);
     }
     
     heuristic(a, b) {
@@ -8273,8 +9333,22 @@ export class HexgridConfigurator {
                             drawnRoads.add(roadKey);
                             
                             // Get tier (use the higher tier if different)
+                            // Curving paths have special styling
                             const tier1 = data.road.tier || 'trail';
                             const tier2 = neighborData.road.tier || 'trail';
+                            
+                            // If either is a curving path, use that (they're rendered differently)
+                            if (tier1 === 'curving-path' || tier2 === 'curving-path') {
+                                const tier = 'curving-path';
+                                const pos1 = hexPositions.get(key);
+                                const pos2 = hexPositions.get(neighborKey);
+                                if (pos1 && pos2) {
+                                    this.drawCurvedRoad(svg, pos1, pos2, tier);
+                                    roadsDrawn++;
+                                }
+                                return; // Use return instead of continue in forEach
+                            }
+                            
                             const tiers = ['trail', 'road', 'highway'];
                             const tierIndex1 = tiers.indexOf(tier1);
                             const tierIndex2 = tiers.indexOf(tier2);
@@ -8325,8 +9399,13 @@ export class HexgridConfigurator {
         const perpX = -dy / length;
         const perpY = dx / length;
         
-        // Control point for curve (slight offset perpendicular to line)
-        const curveAmount = length * 0.2; // 20% of line length
+        // Control point for curve - more pronounced for curving paths
+        let curveAmount;
+        if (tier === 'curving-path') {
+            curveAmount = length * 0.4; // 40% curve for curving paths (more pronounced)
+        } else {
+            curveAmount = length * 0.2; // 20% of line length for regular roads
+        }
         const controlX = midX + perpX * curveAmount;
         const controlY = midY + perpY * curveAmount;
         
@@ -8335,26 +9414,34 @@ export class HexgridConfigurator {
         const d = `M ${pos1.x} ${pos1.y} Q ${controlX} ${controlY} ${pos2.x} ${pos2.y}`;
         path.setAttribute('d', d);
         path.setAttribute('fill', 'none');
-        path.setAttribute('stroke', '#404040'); // Dark grey color for roads
         path.setAttribute('stroke-linecap', 'round');
         path.setAttribute('stroke-linejoin', 'round');
         path.setAttribute('opacity', '1'); // Ensure visible
         
         // Apply tier-based styling
         switch (tier) {
+            case 'curving-path':
+                path.setAttribute('stroke', '#8B4513'); // Brown color for curving paths
+                path.setAttribute('stroke-width', '2.5');
+                path.setAttribute('stroke-dasharray', '10,5'); // Medium dashes, distinct from regular roads
+                break;
             case 'trail':
+                path.setAttribute('stroke', '#404040'); // Dark grey color for roads
                 path.setAttribute('stroke-width', '1');
                 path.setAttribute('stroke-dasharray', '4,4'); // Thin, spaced dashes
                 break;
             case 'road':
+                path.setAttribute('stroke', '#404040'); // Dark grey color for roads
                 path.setAttribute('stroke-width', '2');
                 path.setAttribute('stroke-dasharray', '8,4'); // Medium dashes
                 break;
             case 'highway':
+                path.setAttribute('stroke', '#404040'); // Dark grey color for roads
                 path.setAttribute('stroke-width', '3');
                 path.setAttribute('stroke-dasharray', '12,2'); // Thick, close dashes
                 break;
             default:
+                path.setAttribute('stroke', '#404040'); // Dark grey color for roads
                 path.setAttribute('stroke-width', '1');
                 path.setAttribute('stroke-dasharray', '4,4');
         }
@@ -9332,49 +10419,223 @@ export class HexgridConfigurator {
     }
     
     createRoadsFromTraversability() {
-        // Only create roads based on agent movement, not terrain traversability
-        // This prevents scanning the whole map - only check hexes where agents have moved
-        
-        // Only check hexes that have agent-improved traversability (where agents have moved)
-        const agentTraversabilityValues = [];
-        const traversabilityMap = new Map();
-        
-        // Only iterate over hexes where agents have actually moved (have traversableValues)
+        // Legacy function - kept for compatibility but no longer used
+        // Roads are now created via updateRoadsByPercentile()
+    }
+    
+    updateRoadsByPercentile() {
+        // Collect all hexes with agent-improved traversability
+        const traversabilityScores = [];
         this.traversableValues.forEach((value, key) => {
-            // Get only agent improvement (subtract base terrain)
-            const agentImprovement = this.getAgentTraversability(key);
-            
-            // Only consider hexes with actual agent movement
-            if (agentImprovement > 0) {
-                traversabilityMap.set(key, agentImprovement);
-                agentTraversabilityValues.push(agentImprovement);
+            const agentTraversability = this.getAgentTraversability(key);
+            if (agentTraversability > 0) {
+                traversabilityScores.push({ key, score: agentTraversability });
             }
         });
         
-        // If no agent movement values exist, skip
-        if (agentTraversabilityValues.length === 0) return;
+        if (traversabilityScores.length === 0) {
+            return; // No traversability data yet
+        }
         
-        // Use configurable trail threshold
-        const trailThreshold = this.trailThreshold || 8;
+        // Sort by score (descending)
+        traversabilityScores.sort((a, b) => b.score - a.score);
+        
+        // Calculate percentiles
+        const top10PercentIndex = Math.floor(traversabilityScores.length * 0.1);
+        const top20PercentIndex = Math.floor(traversabilityScores.length * 0.2);
+        
+        // Get top 10% and next 10% (10-20th percentile)
+        const top10Percent = traversabilityScores.slice(0, top10PercentIndex);
+        const next10Percent = traversabilityScores.slice(top10PercentIndex, top20PercentIndex);
+        
+        // Find all cities (for connecting top 10% to cities)
+        const cities = [];
+        this.hexData.forEach((data, key) => {
+            if (data.town && data.town.size === 'city') {
+                const [col, row] = key.split(',').map(Number);
+                cities.push({ col, row, key });
+            }
+        });
+        
+        // Clear all existing roads (except curving paths)
+        this.hexData.forEach((data, key) => {
+            if (data.road && typeof data.road === 'object' && data.road.tier !== 'curving-path') {
+                delete data.road;
+                if (Object.keys(data).length === 0) {
+                    this.hexData.delete(key);
+                }
+            }
+        });
         
         const currentTick = this.eventLogger.currentTick || 0;
         
-        // Create roads for hexes that meet the threshold but don't have roads yet
-        traversabilityMap.forEach((agentImprovement, key) => {
-            const hexData = this.hexData.get(key);
-            const hasRoad = hexData && hexData.road && typeof hexData.road === 'object';
-            
-            // Water hexes require 2x the threshold
-            const terrain = this.terrainData.get(key);
-            const isWater = terrain && (terrain.type === 'Ocean' || terrain.type === 'Deep Ocean');
-            const effectiveThreshold = isWater ? trailThreshold * 2 : trailThreshold;
-            
-            // Create road only if agent improvement meets the threshold
-            // This ensures roads only form on well-traveled trader routes
-            if (!hasRoad && agentImprovement >= effectiveThreshold) {
-                this.initializeRoad(key, currentTick);
+        // Create roads for top 10% - connect them to cities and to each other
+        // Connect top 10% hexes to cities
+        if (cities.length > 0) {
+            top10Percent.forEach(item => {
+                const [col, row] = item.key.split(',').map(Number);
+                
+                // Find nearest city
+                let nearestCity = null;
+                let minDistance = Infinity;
+                cities.forEach(city => {
+                    const distance = Math.abs(col - city.col) + Math.abs(row - city.row);
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                        nearestCity = city;
+                    }
+                });
+                
+                if (nearestCity) {
+                    // Create road from this hex to the nearest city
+                    this.createRoadPath(item.key, nearestCity.key, 'highway', currentTick);
+                }
+            });
+        }
+        
+        // Connect top 10% hexes to each other (within reasonable distance)
+        for (let i = 0; i < top10Percent.length; i++) {
+            for (let j = i + 1; j < top10Percent.length; j++) {
+                const hex1 = top10Percent[i];
+                const hex2 = top10Percent[j];
+                const [col1, row1] = hex1.key.split(',').map(Number);
+                const [col2, row2] = hex2.key.split(',').map(Number);
+                
+                // Only connect if within reasonable distance (e.g., 10 hexes)
+                const distance = Math.abs(col1 - col2) + Math.abs(row1 - row2);
+                if (distance <= 10) {
+                    this.createRoadPath(hex1.key, hex2.key, 'highway', currentTick);
+                }
+            }
+        }
+        
+        // Create roads for next 10% (10-20th percentile) - these become regular roads
+        next10Percent.forEach(item => {
+            const hexData = this.hexData.get(item.key) || {};
+            if (!hexData.road || hexData.road.tier !== 'highway') {
+                this.initializeRoad(item.key, currentTick);
+                if (hexData.road) {
+                    hexData.road.tier = 'road';
+                }
             }
         });
+        
+        // Update road visuals
+        this.updateRoadVisuals();
+    }
+    
+    createRoadPath(fromKey, toKey, tier, currentTick) {
+        // Use A* pathfinding to create a road path between two hexes
+        const [fromCol, fromRow] = fromKey.split(',').map(Number);
+        const [toCol, toRow] = toKey.split(',').map(Number);
+        
+        const start = { col: fromCol, row: fromRow };
+        const goal = { col: toCol, row: toRow };
+        
+        const path = this.findRoadPath(start, goal);
+        
+        if (path && path.length > 0) {
+            // Mark all hexes in path as having a road
+            path.forEach(hex => {
+                const hexKey = `${hex.col},${hex.row}`;
+                if (!this.hexData.has(hexKey)) {
+                    this.hexData.set(hexKey, {});
+                }
+                const hexData = this.hexData.get(hexKey);
+                
+                // Only set if not already a highway (highways take precedence)
+                if (!hexData.road || hexData.road.tier !== 'highway') {
+                    this.initializeRoad(hexKey, currentTick);
+                    if (hexData.road) {
+                        hexData.road.tier = tier;
+                    }
+                }
+            });
+        }
+    }
+    
+    findRoadPath(from, to) {
+        // Simple A* pathfinding for road creation
+        const openSet = [from];
+        const cameFrom = new Map();
+        const gScore = new Map();
+        const fScore = new Map();
+        const closedSet = new Set();
+        
+        const startKey = `${from.col},${from.row}`;
+        const goalKey = `${to.col},${to.row}`;
+        
+        gScore.set(startKey, 0);
+        fScore.set(startKey, this.heuristic(from, to));
+        
+        while (openSet.length > 0) {
+            // Find node with lowest fScore
+            let current = openSet[0];
+            let currentKey = `${current.col},${current.row}`;
+            let lowestF = fScore.get(currentKey) || Infinity;
+            
+            for (const node of openSet) {
+                const key = `${node.col},${node.row}`;
+                const f = fScore.get(key) || Infinity;
+                if (f < lowestF) {
+                    current = node;
+                    currentKey = key;
+                    lowestF = f;
+                }
+            }
+            
+            if (currentKey === goalKey) {
+                // Reconstruct path
+                const path = [];
+                let node = to;
+                while (node) {
+                    path.unshift(node);
+                    const nodeKey = `${node.col},${node.row}`;
+                    node = cameFrom.get(nodeKey);
+                }
+                return path;
+            }
+            
+            // Remove current from openSet and add to closedSet
+            const currentIndex = openSet.findIndex(n => `${n.col},${n.row}` === currentKey);
+            openSet.splice(currentIndex, 1);
+            closedSet.add(currentKey);
+            
+            // Check neighbors
+            const neighbors = this.getNeighbors(current.col, current.row);
+            for (const neighbor of neighbors) {
+                const neighborKey = `${neighbor.col},${neighbor.row}`;
+                
+                // Skip if out of bounds or already in closed set
+                if (neighbor.col < 0 || neighbor.col >= this.width ||
+                    neighbor.row < 0 || neighbor.row >= this.height ||
+                    closedSet.has(neighborKey)) {
+                    continue;
+                }
+                
+                // Calculate terrain cost (prefer existing roads)
+                let terrainCost = 1.0;
+                const neighborHexData = this.hexData.get(neighborKey);
+                if (neighborHexData && neighborHexData.road) {
+                    terrainCost *= 0.3; // Prefer existing roads
+                }
+                
+                // Calculate tentative gScore
+                const tentativeG = (gScore.get(currentKey) || 0) + terrainCost;
+                
+                if (!gScore.has(neighborKey) || tentativeG < gScore.get(neighborKey)) {
+                    cameFrom.set(neighborKey, current);
+                    gScore.set(neighborKey, tentativeG);
+                    fScore.set(neighborKey, tentativeG + this.heuristic(neighbor, to));
+                    
+                    if (!openSet.find(n => `${n.col},${n.row}` === neighborKey)) {
+                        openSet.push(neighbor);
+                    }
+                }
+            }
+        }
+        
+        return null; // No path found
     }
     
     updateRoadTiers() {
@@ -9384,8 +10645,8 @@ export class HexgridConfigurator {
         // - Floor to trail: trail
         // - Trail to road: road
         // - Road to highway: highway
-        let floorThreshold = this.roadCleanupFloor || 5;
-        let trailThreshold = this.trailThreshold || 8;
+        let floorThreshold = this.roadCleanupFloor || 8; // Increased from 5 to 8 (more aggressive cleanup)
+        let trailThreshold = this.trailThreshold || 15; // Increased from 8 to 15 (matches creation threshold)
         let roadThreshold = this.roadThreshold || 20;
         let highwayThreshold = this.highwayThreshold || 50;
         
@@ -9451,6 +10712,224 @@ export class HexgridConfigurator {
                 }
             }
         });
+    }
+    
+    createCurvingPathsBetweenTowns() {
+        // Guard: only run if hexgrid exists and has been generated
+        if (!this.hexgrid || !this.hexgrid.querySelector('.hex')) {
+            return;
+        }
+        
+        // Clear previous curving paths (marked with tier 'curving-path')
+        this.hexData.forEach((data, key) => {
+            if (data.road && typeof data.road === 'object' && data.road.tier === 'curving-path') {
+                delete data.road;
+                // Remove hex data entry if it's now empty
+                if (Object.keys(data).length === 0) {
+                    this.hexData.delete(key);
+                }
+            }
+        });
+        
+        // Find all towns (not ruins)
+        const towns = [];
+        this.hexData.forEach((data, key) => {
+            if (data.town && data.town.size !== 'ruin') {
+                const [col, row] = key.split(',').map(Number);
+                towns.push({ col, row, key, data });
+            }
+        });
+        
+        if (towns.length < 2) {
+            return; // Need at least 2 towns to create paths
+        }
+        
+        // Find high traversability hexes (top 20% by agent-improved traversability)
+        const traversabilityScores = [];
+        this.traversableValues.forEach((value, key) => {
+            const agentTraversability = this.getAgentTraversability(key);
+            if (agentTraversability > 0) {
+                traversabilityScores.push({ key, score: agentTraversability });
+            }
+        });
+        
+        // Sort by score and take top 20%
+        traversabilityScores.sort((a, b) => b.score - a.score);
+        const topCount = Math.max(5, Math.floor(traversabilityScores.length * 0.2));
+        const highTraversabilityHexes = traversabilityScores.slice(0, topCount).map(item => {
+            const [col, row] = item.key.split(',').map(Number);
+            return { col, row, key: item.key, score: item.score };
+        });
+        
+        // Create paths between towns (connect all towns to each other)
+        const currentTick = this.eventLogger.currentTick || 0;
+        for (let i = 0; i < towns.length; i++) {
+            for (let j = i + 1; j < towns.length; j++) {
+                const town1 = towns[i];
+                const town2 = towns[j];
+                this.createCurvingPath(town1, town2, currentTick);
+            }
+        }
+        
+        // Connect each town to nearest high traversability hexes (up to 2 per town)
+        towns.forEach(town => {
+            const nearbyHighTraversability = highTraversabilityHexes
+                .map(h => ({
+                    ...h,
+                    distance: Math.abs(h.col - town.col) + Math.abs(h.row - town.row)
+                }))
+                .sort((a, b) => a.distance - b.distance)
+                .slice(0, 2); // Connect to 2 nearest high traversability hexes
+            
+            nearbyHighTraversability.forEach(h => {
+                this.createCurvingPath(town, h, currentTick);
+            });
+        });
+        
+        // Update road visuals to show new paths (only if roads layer exists)
+        try {
+            if (this.hexgrid && this.hexgrid.querySelector('.hex')) {
+                this.updateRoadVisuals();
+            }
+        } catch (error) {
+            console.warn('Error updating road visuals in createCurvingPathsBetweenTowns:', error);
+        }
+    }
+    
+    createCurvingPath(from, to, currentTick) {
+        // Use A* to find path, then smooth it into a curve
+        const path = this.findPathWithCurving(from, to);
+        
+        if (!path || path.length < 2) {
+            return;
+        }
+        
+        // Mark all hexes in path as having a curving path road
+        path.forEach(hex => {
+            const hexKey = `${hex.col},${hex.row}`;
+            if (!this.hexData.has(hexKey)) {
+                this.hexData.set(hexKey, {});
+            }
+            const hexData = this.hexData.get(hexKey);
+            
+            // Only create curving path if there isn't already a regular road
+            // Curving paths are a separate overlay system
+            if (!hexData.road || hexData.road.tier !== 'curving-path') {
+                hexData.road = {
+                    tier: 'curving-path',
+                    created: currentTick,
+                    lastUsed: currentTick
+                };
+            }
+        });
+    }
+    
+    findPathWithCurving(from, to) {
+        // Use A* pathfinding with preference for existing roads and smooth terrain
+        const start = { col: from.col, row: from.row };
+        const goal = { col: to.col, row: to.row };
+        
+        const openSet = [start];
+        const cameFrom = new Map();
+        const gScore = new Map();
+        const fScore = new Map();
+        const closedSet = new Set();
+        
+        const startKey = `${start.col},${start.row}`;
+        const goalKey = `${goal.col},${goal.row}`;
+        
+        gScore.set(startKey, 0);
+        fScore.set(startKey, this.heuristic(start, goal));
+        
+        while (openSet.length > 0) {
+            // Find node with lowest fScore
+            let current = openSet[0];
+            let currentKey = `${current.col},${current.row}`;
+            let lowestF = fScore.get(currentKey) || Infinity;
+            
+            for (const node of openSet) {
+                const key = `${node.col},${node.row}`;
+                const f = fScore.get(key) || Infinity;
+                if (f < lowestF) {
+                    current = node;
+                    currentKey = key;
+                    lowestF = f;
+                }
+            }
+            
+            if (currentKey === goalKey) {
+                // Reconstruct path
+                const path = [];
+                let node = goal;
+                while (node) {
+                    path.unshift(node);
+                    const nodeKey = `${node.col},${node.row}`;
+                    node = cameFrom.get(nodeKey);
+                }
+                
+                // Smooth the path to create a curving effect
+                return this.smoothPath(path);
+            }
+            
+            // Remove current from openSet and add to closedSet
+            const currentIndex = openSet.findIndex(n => `${n.col},${n.row}` === currentKey);
+            openSet.splice(currentIndex, 1);
+            closedSet.add(currentKey);
+            
+            // Check neighbors
+            const neighbors = this.getNeighbors(current.col, current.row);
+            for (const neighbor of neighbors) {
+                const neighborKey = `${neighbor.col},${neighbor.row}`;
+                
+                // Skip if out of bounds or already in closed set
+                if (neighbor.col < 0 || neighbor.col >= this.width ||
+                    neighbor.row < 0 || neighbor.row >= this.height ||
+                    closedSet.has(neighborKey)) {
+                    continue;
+                }
+                
+                // Calculate terrain cost
+                let terrainCost = 1.0;
+                const terrain = this.terrainData.get(neighborKey);
+                const terrainType = terrain?.type || '';
+                
+                // Prefer existing roads (curving paths should follow established routes)
+                const neighborHexData = this.hexData.get(neighborKey);
+                if (neighborHexData && neighborHexData.road) {
+                    terrainCost *= 0.3; // Strong preference for existing roads
+                }
+                
+                // Avoid water and mountains
+                const waterTypes = ['Deep Ocean', 'Ocean'];
+                if (waterTypes.includes(terrainType)) {
+                    terrainCost += 5.0;
+                }
+                if (terrainType === 'Mountains') {
+                    terrainCost += 3.0;
+                }
+                
+                // Prefer high traversability hexes
+                const agentTraversability = this.getAgentTraversability(neighborKey);
+                if (agentTraversability > 10) {
+                    terrainCost *= 0.7; // Prefer high traversability areas
+                }
+                
+                // Calculate tentative gScore
+                const tentativeG = (gScore.get(currentKey) || 0) + terrainCost;
+                
+                if (!gScore.has(neighborKey) || tentativeG < gScore.get(neighborKey)) {
+                    cameFrom.set(neighborKey, current);
+                    gScore.set(neighborKey, tentativeG);
+                    fScore.set(neighborKey, tentativeG + this.heuristic(neighbor, goal));
+                    
+                    if (!openSet.find(n => `${n.col},${n.row}` === neighborKey)) {
+                        openSet.push(neighbor);
+                    }
+                }
+            }
+        }
+        
+        return null; // No path found
     }
     
     decayRoads(tick) {

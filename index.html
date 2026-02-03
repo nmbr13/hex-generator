@@ -667,6 +667,12 @@
                                 <input type="number" class="form-control form-control-sm" id="merchantSpawnRate" min="0" max="10" value="1" step="1">
                                 <small class="text-muted">Number of merchants spawned per city/keep</small>
                             </div>
+                            
+                            <div class="mb-2">
+                                <label for="heroSpawnRate" class="form-label text-light small mb-1">Hero Spawn Rate</label>
+                                <input type="number" class="form-control form-control-sm" id="heroSpawnRate" min="0" max="10" value="1" step="1">
+                                <small class="text-muted">Number of heroes spawned per city (costs 50% of city wealth and 10% of city population)</small>
+                            </div>
                         </div>
                         
                         <!-- Settlement Settings -->
@@ -709,17 +715,17 @@
                             <h6 class="text-light mb-2">Lair Settings</h6>
                             <div class="mb-2">
                                 <label for="lairBaseSpawnRate" class="form-label text-light small mb-1">Base Monster Spawn Rate</label>
-                                <input type="number" class="form-control form-control-sm" id="lairBaseSpawnRate" min="0" max="1" value="0.05" step="0.001">
+                                <input type="number" class="form-control form-control-sm" id="lairBaseSpawnRate" min="0" max="1" value="0.15" step="0.001">
                                 <small class="text-muted">Base chance per tick for a lair to spawn a monster (0-1)</small>
                             </div>
                             <div class="mb-2">
                                 <label for="lairDangerBonus" class="form-label text-light small mb-1">Danger Bonus Per Point</label>
-                                <input type="number" class="form-control form-control-sm" id="lairDangerBonus" min="0" max="0.01" value="0.001" step="0.0001">
+                                <input type="number" class="form-control form-control-sm" id="lairDangerBonus" min="0" max="0.01" value="0.003" step="0.0001">
                                 <small class="text-muted">Additional spawn rate per danger point (0-1)</small>
                             </div>
                             <div class="mb-2">
                                 <label for="lairMaxSpawnRate" class="form-label text-light small mb-1">Max Monster Spawn Rate</label>
-                                <input type="number" class="form-control form-control-sm" id="lairMaxSpawnRate" min="0" max="1" value="0.20" step="0.01">
+                                <input type="number" class="form-control form-control-sm" id="lairMaxSpawnRate" min="0" max="1" value="0.75" step="0.01">
                                 <small class="text-muted">Maximum spawn rate cap (0-1)</small>
                             </div>
                         </div>

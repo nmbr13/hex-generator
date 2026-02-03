@@ -65,22 +65,8 @@ export class TraderAgent extends Agent {
     update(hexgrid) {
         super.update(hexgrid);
         
-        // Create roads as trader moves (only if home settlement is town or larger)
-        if (this.goal && !this.reached) {
-            const homeKey = `${this.homeTown.col},${this.homeTown.row}`;
-            const homeData = hexgrid.hexData.get(homeKey);
-            const homeSize = homeData?.town?.size || 'settlement';
-            
-            // Only create roads if home settlement is town or larger
-            if (homeSize === 'town' || homeSize === 'city' || homeSize === 'keep') {
-                const currentKey = `${this.current.col},${this.current.row}`;
-                if (!hexgrid.hexData.has(currentKey)) {
-                    hexgrid.hexData.set(currentKey, {});
-                }
-                const currentHexData = hexgrid.hexData.get(currentKey);
-                currentHexData.road = true;
-            }
-        }
+        // Traders no longer create roads directly - roads are created via traversability threshold
+        // This prevents scattered road creation and allows roads to consolidate naturally
         
         if (this.reached && this.goal) {
             // Trade at destination

@@ -503,7 +503,7 @@ body {
 }
 
 .hex.has-lair.lair-abandoned::after {
-    content: '🏚️'; /* Abandoned house icon for abandoned lairs */
+    content: '💀'; /* Skull icon for abandoned/defeated lairs */
     opacity: 0.5;
 }
 
@@ -694,7 +694,7 @@ body {
 }
 
 .hex.has-traversable.has-lair.lair-abandoned::after {
-    content: '🏚️';
+    content: '💀'; /* Skull icon for abandoned/defeated lairs */
     opacity: 0.5;
 }
 
@@ -712,6 +712,8 @@ body {
     top: 30%;
     left: 50%;
     box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
+    /* Smooth transitions for position changes */
+    transition: top 0.3s ease-out, left 0.3s ease-out, opacity 0.2s ease-out, transform 0.3s ease-out;
 }
 
 .agent-marker.agent-trader {
